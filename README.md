@@ -1,135 +1,255 @@
 <div align="center">
 
-<img src="docs/banner.png" alt="StorageBar: a free, open-source macOS menu bar app that shows what is using your Mac's disk space" width="100%">
+<img src="docs/icon.png" width="128" alt="StorageBar+ app icon">
 
-# StorageBar: free macOS disk space analyzer for developers
+# StorageBar+
 
-**See what's eating your Mac's storage, right from the menu bar.** StorageBar breaks your disk down into git worktrees, `node_modules`, caches, dev tools and AI CLIs, apps, media and macOS "System Data". It also cleans up finished Claude Code and Codex worktrees safely, after asking you.
+**See what's eating your Mac's disk — right from the menu bar.**
+A multi-drive fork of StorageBar for developers: internal + external volumes, git worktrees, `node_modules`, caches, dev tools and AI CLIs, media, apps and macOS "System Data" — with safe one-click cleanup.
 
-[![macOS 15+](https://img.shields.io/badge/macOS-15%2B-black?logo=apple)](#install)
-[![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)](https://swift.org)
-[![SwiftUI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20Swift%20Charts-0A84FF)](#how-it-works)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Free](https://img.shields.io/badge/price-free-brightgreen)](#install)
+macOS 15+ · Apple Silicon · SwiftUI · MIT · Free
+
+<img src="docs/banner.png" alt="StorageBar+ banner: menu bar disk analyzer with multi-drive popover" width="100%">
 
 </div>
 
+> **Repo & release status:** Planned for [gkzlabs/storagebar-plus](https://github.com/gkzlabs/storagebar-plus). Until the repository and first GitHub Release artifacts (`.dmg` / `.zip`) are published, install from source below.
+
+> **Privacy:** Runs fully offline. No network calls, analytics, telemetry, or account. The only network activity is the `git fetch` you trigger when cleaning worktrees.
+
 ---
-
-## Why StorageBar?
-
-If you write code on a Mac with a 256 GB or 512 GB disk, you know this one: **"Your disk is almost full"**, and Storage Settings just says *System Data: 60 GB* and *Developer: 40 GB*.
-
-The space usually goes to things that general disk cleaners don't understand:
-
-- **Git worktrees** that AI coding agents (Claude Code, Codex, Cursor) create per task. Each is a full copy of your repo, often with its own `node_modules`, so 1 GB+ each.
-- **`node_modules`** in every project and every worktree.
-- **Package-manager and app caches**: npm, pnpm, Homebrew, pip, Chrome, Slack, Notion.
-- **AI CLI and dev-tool folders**: `~/.claude`, `~/.codex`, `~/.gemini`, `~/.local`, virtualenvs.
-- **Swap** quietly using 10 GB+ when memory runs low.
-
-StorageBar shows all of it in one glance and keeps the number in your menu bar, so you notice *before* the disk fills up.
-
-## Features
-
-| | |
-|---|---|
-| 💾 **Free space in the menu bar** | Always visible. Turns **red under 20 GB**. |
-| 🍩 **Donut chart and capacity bar** | Every category in its own color, built with Swift Charts. |
-| 🌳 **Git worktree tracking** | Finds every worktree in your code folders and shows its size and status: merged, pushed, local-only commits, or uncommitted changes. |
-| 🧹 **Safe one-click cleanup** | Removes only worktrees that are **clean and already merged or pushed** and that no app or terminal is using. Asks first. Branches and commits are kept. |
-| 📦 **`node_modules` finder** | Every `node_modules` folder across your projects, biggest first. |
-| 🗄️ **Caches, app data, dev tools** | Top folders in each category. Click any item to open it in Finder. |
-| 🎬 **Media finder** | Videos and audio over 10 MB, found instantly through Spotlight. |
-| 🍎 **Explains "System Data"** | Splits macOS, swap and system data out from your own files. |
-| 📈 **Free-space history** | A 7-day trend line, so you can see what filled the disk and when. |
-| 🔄 **Background rescans** | A full scan every 30 minutes, about 90 seconds at low priority. Free space updates every minute. |
-| 🔒 **Private** | Runs fully offline. No analytics, no network, no account. |
-
-<p align="center">
-  <img src="docs/screenshot-light.png" alt="StorageBar panel in light mode: free space, donut chart and storage categories" width="380">
-  &nbsp;&nbsp;
-  <img src="docs/screenshot-dark.png" alt="StorageBar panel in dark mode showing worktrees, caches, apps and System Data sizes" width="380">
-</p>
 
 ## Install
 
-StorageBar is a single native Swift app with no dependencies. You don't need Xcode, only Apple's free Command Line Tools.
+**Requirements:** macOS 15 or newer · Apple Silicon (arm64)
+
+1. Go to **[Releases](../../releases)** and download the latest
+   **`StorageBarPlus-<version>-arm64.dmg`** (recommended) or **`StorageBarPlus-<version>-arm64.zip`**.
+2. Open the DMG and drag **StorageBar+** into `~/Applications` (or `/Applications`).
+   For the zip: unzip it and move `StorageBar+.app` there.
+3. Launch **StorageBar+** — the drive icon appears in the menu bar. Click it to open the popover.
+
+> **First launch:** builds are ad-hoc signed (not notarized). If macOS blocks the app, right-click **StorageBar+** → **Open**. If it still complains: `xattr -dr com.apple.quarantine ~/Applications/StorageBar+.app`.
+
+Optional setup inside the app:
+
+- **Full Disk Access** (to measure Trash): System Settings → Privacy & Security → Full Disk Access → add `StorageBar+.app`.
+- **Launch at login**: Settings → General → *Launch StorageBar+ at login* (`SMAppService.mainApp`).
+
+**Upgrading from upstream `StorageBar`:** Quit the upstream app and disable its login item first. StorageBar+ uses its own bundle ID (`info.gkz.storagebarplus`), preferences, and `~/Library/Application Support/StorageBar+/` (migrating legacy history on first launch). Full Disk Access must be granted separately for `StorageBar+.app`.
+
+<details>
+<summary>Build from source, package &amp; regenerate media</summary>
+
+Requirements: Apple Command Line Tools (`xcode-select --install`). No Xcode or third-party packages. Targets `arm64-apple-macosx15.0`.
 
 ```bash
-xcode-select --install          # once, if you don't have the Command Line Tools yet
-git clone https://github.com/abdulfatiraziz/storagebar.git
-cd storagebar
-./install.sh                    # builds, installs to ~/Applications and starts at login
+git clone https://github.com/gkzlabs/storagebar-plus.git ~/projects/storagebar-plus
+cd ~/projects/storagebar-plus
+./assets/build_icns.sh                                      # rebuild AppIcon.icns from assets/AppIcon.iconset (build.sh does this if missing)
+./build.sh                                                  # compiles to ~/Applications/StorageBar+.app and launches it
+./install.sh                                                # optional: installs LaunchAgent for autostart
+./scripts/package.sh ~/Applications/StorageBar+.app v1.1    # produces dist/ zip + dmg
 ```
 
-The drive icon with your free space appears in the menu bar. Click it to open the panel.
+Regenerate README media (after UI changes):
 
-**Prefer a download?** Grab `StorageBar.zip` from [Releases](https://github.com/abdulfatiraziz/storagebar/releases), unzip it and move `StorageBar.app` to `~/Applications`. The app isn't notarized, so the first time you open it, right-click it and choose **Open**.
+```bash
+BIN=~/Applications/StorageBar+.app/Contents/MacOS/StorageBar   # CFBundleExecutable = StorageBar
+$BIN --snapshot docs/screenshot-light.png
+$BIN --snapshot docs/screenshot-dark.png dark
+$BIN --snapshot-settings docs/settings-general.png general   # general | menuBar | cleaning | alerts | about
+swift tools/make-banner.swift docs/icon.png docs/screenshot-dark.png docs/banner.png
+```
 
-**Uninstall:** `./uninstall.sh` removes the app, the login item and the saved history.
+Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `scanner.swift` (measuring), `Info.plist`, `assets/` (icon pack: `AppIcon.iconset`, `MenuBarIcon`), `scripts/package.sh`, `tools/` (icon/banner renderers).
+
+</details>
+
+---
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshot-light.png" alt="StorageBar+ popover in light mode: ALL DRIVES cards, CLEANABLE, LARGEST ITEMS" width="360">
+  &nbsp;&nbsp;
+  <img src="docs/screenshot-dark.png" alt="StorageBar+ popover in dark mode" width="360">
+</p>
+
+<p align="center">
+  <img src="docs/settings-menuBar.png" alt="StorageBar+ Settings: Menu Bar tab with live preview and drive aliases" width="420">
+  &nbsp;&nbsp;
+  <img src="docs/settings-about.png" alt="StorageBar+ Settings: About tab" width="420">
+</p>
+
+---
 
 ## Usage
 
-- **Click the menu bar item** to open the panel. Click a category to see its biggest folders, and click a folder to open it in Finder.
-- **Clean worktrees** fetches from your remotes, re-checks every worktree and shows exactly what it will remove before doing anything. It uses plain `git worktree remove` (never `--force`), so git itself refuses anything with changes.
-- **Trash size:** macOS only lets apps read the Trash with Full Disk Access. Add StorageBar under *System Settings → Privacy & Security → Full Disk Access* to see it.
-- **Your code folders:** by default StorageBar looks in `~/Developer`, `~/Projects`, `~/code`, `~/src`, `~/dev`, `~/repos`, `~/GitHub` and `~/work`. Change the list with:
+- **Popover:** Click the menu bar item. Click a card in **ALL DRIVES (N)** to switch both the panel and the menu bar to that drive; click a row to expand its folders; click a folder to open it in Finder.
+- **Clean worktrees:** Toolbar button (**Clean worktrees** / **Free up …**) removes only worktrees that have no uncommitted changes, whose commits are already merged or pushed, and that no app or terminal is using. It asks first and respects **Settings → Cleaning** (move to Trash vs `git worktree remove`, confirmation, merged/pushed-only).
+- **Settings:** Gear button opens the 5-tab window — changes apply immediately, no restart.
+- **Rescan / Quit:** `⟳` triggers a full scan now; the power button quits.
+- **Dev folders:** Settings → Cleaning → **+ Add Folder** (defaults to the legacy `~/Developer`, `~/Projects`, `~/code`… roots that exist on the Mac).
 
-  ```bash
-  defaults write com.abdulfatiraziz.storagebar devRoots -array Developer Projects Work
-  ```
+<details>
+<summary>CLI diagnostics & snapshots</summary>
 
-- **From the terminal:** `~/Applications/StorageBar.app/Contents/MacOS/StorageBar --report` prints a scan.
+| Flag | Purpose |
+| --- | --- |
+| `--volumes` | List mounted local volumes with used / free |
+| `--folders <mount>` | Measure the top-level folders of one volume |
+| `--worktrees` | List worktrees with state, dirty count and size |
+| `--report` | Print one scan report as text |
+| `--bench` | One scan with per-step timings (adds per-path `du` for `home-normal`) |
+| `--roots` | Print the resolved developer scan roots |
+| `--login-status` | Print `launchAtLogin` pref + `SMAppService` status |
+| `--store-test` | Exercise the async Store init / refresh path |
+| `--snapshot out.png [dark] [--watch <mount>]` | Render the popover off-screen |
+| `--snapshot-settings out.png [tab] [dark]` | Render a Settings tab (`general`, `menuBar`, `cleaning`, `alerts`, `about`) |
+| `--snapshot-bar out.png [stacked\|inline\|bars\|single]` | Render the real menu bar button |
 
-## How it works
+</details>
 
-| Category | How it's measured |
-|---|---|
-| Worktrees | `git worktree list` for every repo under your code folders, then `du`. Status comes from `git status`, `merge-base --is-ancestor` and `branch -r --contains`. |
-| node_modules | `find -x … -name node_modules -prune`. Folders inside worktrees are counted under Worktrees. |
-| Caches | `~/Library/Caches`, `~/.npm`, `~/.cache`, pnpm, bun, Gradle, CocoaPods. |
-| Media | Spotlight (`mdfind`) for audio and video files over 10 MB. |
-| macOS | APFS system, Preboot, Recovery and Update volumes. |
-| System data | Whatever is left: snapshots, logs, and files apps aren't allowed to read. |
+---
 
-Every scan stays on your internal disk (`du -x`, `find -x`), skips network mounts such as `~/OrbStack`, and times out any folder stuck behind a privacy prompt, so a scan never hangs.
+## What this fork adds
 
-## FAQ
+### 1. Multi-drive (internal + external)
 
-**How do I find out what is taking up space on my Mac?**
-Install StorageBar and click the menu bar item. It sorts everything on the disk into categories and lists the biggest folders in each.
+- **ALL DRIVES (N)** card grid for local writable volumes: used-space bar, free space, low-space tint, spinner while measuring.
+- Selecting an external drive switches the panel and the menu bar to it (`externaldrive` icon, persistent `watchedMount`). Its panel shows top-level folders sized with `du -skx` plus a **Hidden & system files** bucket.
+- Ejecting or losing the watched drive (mount/unmount notifications, sleep/wake, or manual refresh) evicts cached folder sizes, discards stale results from in-flight scans (`volumeScanGen`), and falls back to `/`.
 
-**What is "System Data" on a Mac, and why is it so big?**
-It's the space Storage Settings can't put in another category: caches, logs, swap, local snapshots, developer files and app data. StorageBar splits it into macOS, swap, caches, dev tools, app data and true system data, so you can see which part you can actually clear.
+### 2. Redesigned popover
 
-**How do I delete `node_modules` folders on a Mac to free up space?**
-Open *node_modules* in StorageBar to see every folder sorted by size, then delete the ones you don't need. `npm install` or `pnpm install` brings them back.
+- **CLEANABLE:** `node_modules`, `Caches`, `Worktrees`, `Trash` — the whole row expands via chevron; Trash without Full Disk Access shows an orange **Grant Access ↗** pill.
+- **LARGEST ITEMS:** top 3 categories + collapsible **System & Dev** group (`macOS`, `Swap`, `Dev tools & AI CLIs`, `System data` / `id: "other"`).
+- **Summary:** free-of-total readout, 48 pt used-% donut, inline 7-day sparkline + delta that expands into the full trend chart; shimmer bar while external folders are measured.
 
-**Claude Code / Codex worktrees are filling up my disk. How do I clean them up?**
-Click **Clean** in StorageBar. It removes only worktrees whose work is already merged or pushed, that have no uncommitted changes, and that no session is using.
+### 3. Menu bar modes (`Settings → Menu Bar`)
 
-**Is StorageBar a free alternative to DaisyDisk, CleanMyMac, GrandPerspective or OmniDiskSweeper?**
-For developers, yes. It's free and open source, and it understands git worktrees, `node_modules` and dev caches, which general-purpose disk tools don't. It never deletes anything without asking.
+| Mode | Look |
+| --- | --- |
+| **Stacked** | 2 lines, up to 4 drives (`HD 73G` / `WD 797G`) |
+| **Inline** | `73G · 797G` |
+| **Bars** | bottom-aligned mini bars scaled by used ratio |
+| **Single** | app/drive icon + watched drive free space |
 
-**Does it send any data anywhere?**
-No. It has no network code except the `git fetch` you trigger when cleaning worktrees.
+Per-drive options: visibility, reorder, 3-character ASCII alias (`A–Z`, `0–9`, auto-uppercase, orange border on duplicates, auto fallback when empty), compact units (`73G` vs `73.4 GB`), low-space coloring.
 
-## Build from source
+*Stacked mode notes:* drawn into a 22 pt raster `NSImage` (2×) because a two-line `NSAttributedString` title gets its bottom row clipped by `NSStatusBarButton`. The bitmap is rendered eagerly (not via a lazy `NSImage` drawing handler): a lazy handler receives a different flippedness in the real status bar than in off-screen snapshots, which swapped the two lines and pinned **Bars** to the top edge.
+
+### 4. Settings window — 5 tabs
+
+- **General:** Launch at login (`SMAppService.mainApp`), free-space refresh (`1`/`5`/`15` min), full scan (`30 min`/`1 h`/`Manual only`), Full Disk Access status + links, two-click reset to defaults.
+- **Menu Bar:** live preview + measured width, layout mode, compact/color toggles, drives & aliases editor (with validation).
+- **Cleaning:** merged/pushed-only, confirm before delete, move to Trash vs `git worktree remove`, dev scan folders via `NSOpenPanel` (de-duplicated), hide categories under `100 MB` / `500 MB`.
+- **Alerts:** low-space rule (`5–500 GB` or `5–50%`), apply to external drives, `UNUserNotificationCenter` notifications with optional once-per-day cap (`al.lastNotified`), dashed threshold line on the 7-day chart.
+- **About:** version/build, bundle ID, watched mount, history path, Full Disk Access state, attribution links, and **Copy Diagnostics**.
+
+### 5. Mount / unmount / wake awareness
+
+Debounced `NSWorkspace` observers (mount, unmount, rename, wake) refresh volumes off the main thread, evict stale `volumeItems` entries, bump `volumeScanGen`, and restart timers after wake.
+
+### 6. Branding & icons
+
+- `assets/AppIcon.iconset` → `AppIcon.icns` (rebuild with `./assets/build_icns.sh`).
+- `assets/MenuBarIcon/` template image → `Contents/Resources/MenuBarIcon.png` + `@2x`; used in **Single** mode for **every** drive (internal and external show the same glyph; SF `internaldrive` is only a fallback when the resource is missing). Loading the 1x bitmap and letting the button upscale blurs the outline; the app loads the `@2x` rep.
+- History lives in `~/Library/Application Support/StorageBar+/history.json` (separate from upstream `StorageBar/`).
+
+## Performance & optimizations
+
+Measured on a Mac mini M4 (24 GB) with `--bench` — profile mode adds per-path `du` overhead for `home-normal`, so real scans are a bit faster than these numbers:
+
+| Metric | Before (`--bench`) | After (`--bench`) |
+| --- | --- | --- |
+| Full scan (wall) | 138–158 s | **49 s** |
+| `scanFolders` | 101–107 s | 43 s (lane 1) |
+| `scanNodeModules` | 20–31 s | unchanged (~25–31 s, overlaps lane 1) |
+| `scanApps` | 10–12 s | 11 s (lane 2) |
+| `scanWorktrees` | 0.87 s | 0.6–0.8 s |
+
+- **Cached `df` / roots:** `systemVolumes` and `devRootsSnapshot` live on `Report` — no `/bin/df` inside a SwiftUI body.
+- **Two `qos: .background` lanes:** lane 1 = `scanFolders`; lane 2 = worktrees → `node_modules` → apps → caches → media (`NSLock` guards bench timings).
+- **Deduplicated `du` & APFS lowercase:** `du -skx -I node_modules` for dev folders, `.cache`/`.npm` skipped in the home walk, lowercased skip comparisons (`~/projects` vs `~/Projects`).
+- **Leaner `git`:** skip repos with no `.git/worktrees`, parse `HEAD` from `worktree list --porcelain`, one `git for-each-ref` per repo (main ref + main SHA + remote tips), `--no-optional-locks` on every call.
+- **Subprocess & syscall hygiene:** `DispatchSourceTimer` releases each `Process` as soon as it ends, `SIGTERM` → 2 s `SIGKILL` fallback, background QoS, `autoreleasepool` in `children()` / `scanMedia()`, one `resourceValues` call per directory entry, cached `ByteCountFormatter` behind `NSLock`.
+- **Async Store & queues:** history/volumes load off the main thread, dirty-checked `refreshFree()` without copying `Report` every minute, atomic history writes, `fullScanQueue` vs `volumeScanQueue`, `onFreeChanged`-driven menu bar updates.
+
+---
+
+## Uninstall
+
+1. Quit **StorageBar+** from the menu bar (power button).
+2. Turn off **Launch at login** in **Settings → General** (or remove StorageBar+ from System Settings → General → Login Items).
+3. Move **StorageBar+.app** from Applications (or `~/Applications`) to the Trash.
+4. Optional — remove leftover data:
+   - `~/Library/Application Support/StorageBar+/` (free-space history)
+   - preferences stored under `info.gkz.storagebarplus`
+   - the StorageBar+ entry in System Settings → Privacy & Security → Full Disk Access
+
+<details>
+<summary>Terminal cleanup (optional)</summary>
 
 ```bash
-./build.sh                                   # compile with swiftc and launch
-swift tools/make-icon.swift docs/icon.png    # re-render the app icon
+defaults delete info.gkz.storagebarplus 2>/dev/null
+rm -rf "$HOME/Library/Application Support/StorageBar+"
+# Only if you built from source and ran ./install.sh:
+rm -f "$HOME/Library/LaunchAgents/info.gkz.storagebarplus.plist"
 ```
 
-Project layout: `scanner.swift` (measuring), `main.swift` (menu bar app and SwiftUI panel), `tools/` (icon and banner renderers).
+If the repository is cloned locally, `./uninstall.sh` does the same for a source install (including a legacy upstream `StorageBar.app` / LaunchAgent if present).
+
+</details>
+
+---
+
+<details>
+<summary>Fixes over upstream</summary>
+
+- Included `~/Library/Mobile Documents` so iCloud media appears under **Media**.
+- Fixed Trash permission detection (`bytes < 0` = missing Full Disk Access) with a 20 s `du` timeout.
+- Sized guarded folders (`Desktop`, `Documents`, `Downloads`, `Music`, `Pictures`, `Movies`) individually with a 20 s timeout so a pending privacy prompt cannot hang a scan.
+- Fixed APFS case-insensitive skip mismatches (`~/projects` vs `~/Projects`) that made `du` walk the Projects tree twice.
+- Sized `node_modules` once (`scanNodeModules`) and skipped it during the dev-folder walk (`du -I node_modules`).
+- Renamed the app delegate to `StorageBarApp` to avoid colliding with SwiftUI's `App` in top-level CLI code.
+- Fixed a `--bench` crash caused by a dangling `NSString.utf8String` passed to `String(format:)`.
+- `--no-optional-locks` on all `git` calls: `git status` no longer rewrites `.git/index` during scans.
+
+</details>
+
+<details>
+<summary>Preferences reference</summary>
+
+| Key | Meaning |
+| --- | --- |
+| `gen.launch`, `gen.freeMins`, `gen.scanMins` | Login item, free-space interval (min), full scan interval (min; `0` = manual) |
+| `mb.mode`, `mb.compact`, `mb.colorLow`, `mb.hideDisc`, `mb.drives` | Menu bar layout, compact units, low-space color, hide disconnected, drive config JSON |
+| `cln.merged`, `cln.confirm`, `cln.trash`, `cln.paths`, `cln.minMB` | Cleaning safety rules, move-to-Trash, dev scan folders, minimum category size |
+| `al.mode`, `al.gb`, `al.pct`, `al.ext`, `al.notif`, `al.once`, `al.line`, `al.lastNotified` | Low-space rule, external drives, notifications, once-per-day, chart threshold line, last notified date |
+| `watchedMount` | Mount path shown in the menu bar |
+
+</details>
+
+<details>
+<summary>Known limitations</summary>
+
+- No cancel token for an in-flight full scan (`scanning` guard ignores duplicate triggers); `volumeScanGen` discards stale results rather than killing running `du` processes.
+- Ad-hoc signing requires manual Gatekeeper approval on first launch and manual Full Disk Access grants.
+- Notification delivery requires granting `UNUserNotificationCenter` permission on first alert.
+- Apple Silicon only (the build targets `arm64`).
+
+</details>
+
+---
 
 ## Contributing
 
-Issues and pull requests are welcome, especially new cache locations, other package managers (Yarn, Cargo, Go, Xcode DerivedData) and translations.
+Issues and pull requests are welcome — new cache locations, other package managers, translations, UI polish. Please test changes with `--bench` and `--snapshot` before opening a PR.
 
 ## License
 
-[MIT](LICENSE) © [Abdul Fatir Aziz](https://github.com/abdulfatiraziz)
+[MIT](LICENSE) — original work © [Abdul Fatir Aziz](https://github.com/abdulfatiraziz); fork changes © gkzlabs.
 
-<sub>Keywords: mac disk space analyzer, macOS storage cleaner, menu bar disk usage, free up space on Mac, System Data too large, delete node_modules mac, git worktree cleanup, Claude Code worktrees, Codex worktrees, developer disk cleanup, SwiftUI menu bar app, open source DaisyDisk alternative, CleanMyMac alternative for developers.</sub>
+<sub>Keywords: mac disk space analyzer, macOS storage cleaner, menu bar disk usage, free up space on Mac, System Data too large, delete node_modules mac, git worktree cleanup, Claude Code worktrees, Codex worktrees, developer disk cleanup, multi-drive disk monitor, external drive free space menu bar, SwiftUI menu bar app, open source DaisyDisk alternative, CleanMyMac alternative for developers, StorageBar+.</sub>
