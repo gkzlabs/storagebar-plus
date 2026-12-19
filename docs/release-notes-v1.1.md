@@ -26,3 +26,4 @@ First standalone release of **StorageBar+**, a multi-drive, performance-tuned fo
 
 * `StorageBarPlus-v1.1-arm64.dmg`
 * `StorageBarPlus-v1.1-arm64.zip`
+* `SHA256SUMS.txt` — verify with `shasum -a 256 -c SHA256SUMS.txt`
