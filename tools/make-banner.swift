@@ -13,15 +13,15 @@ struct Banner: View {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 18) {
                     Image(nsImage: icon).resizable().frame(width: 112, height: 112)
-                    Text("StorageBar").font(.system(size: 64, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                    Text("StorageBar+").font(.system(size: 64, weight: .heavy, design: .rounded)).foregroundStyle(.white)
                 }
                 Text("See what's eating your Mac's disk.")
                     .font(.system(size: 36, weight: .bold)).foregroundStyle(.white)
-                Text("Free menu bar app for developers: git worktrees, node_modules, caches, dev tools, media and System Data, with safe one-click cleanup.")
+                Text("Multi-drive menu bar app for developers: internal + external volumes, git worktrees, node_modules, caches, media and System Data, with safe one-click cleanup.")
                     .font(.system(size: 22)).foregroundStyle(.white.opacity(0.72))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
-                    ForEach(["Free & open source", "Native SwiftUI", "macOS 15+"], id: \.self) { t in
+                    ForEach(["Free & open source", "Native SwiftUI", "macOS 15+ · Apple Silicon"], id: \.self) { t in
                         Text(t).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
                             .padding(.horizontal, 14).padding(.vertical, 8)
                             .background(.white.opacity(0.12), in: Capsule())
