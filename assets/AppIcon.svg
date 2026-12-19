@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E2738"/>
+      <stop offset="100%" stop-color="#0D121C"/>
+    </linearGradient>
+    <linearGradient id="ssd" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#CFD6DF"/>
+      <stop offset="50%" stop-color="#AEB7C4"/>
+      <stop offset="100%" stop-color="#8B95A5"/>
+    </linearGradient>
+    <linearGradient id="slot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1A202C"/>
+      <stop offset="100%" stop-color="#2D3748"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS Squircle Background -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" stroke="#4A5568" stroke-width="8"/>
+  <!-- Metallic SSD Body -->
+  <rect x="160" y="262" width="704" height="500" rx="36" fill="url(#ssd)" stroke="#E2E8F0" stroke-width="4"/>
+  <!-- Corner Screws -->
+  <circle cx="194" cy="296" r="10" fill="#64748B"/>
+  <circle cx="830" cy="296" r="10" fill="#64748B"/>
+  <circle cx="194" cy="728" r="10" fill="#64748B"/>
+  <circle cx="830" cy="728" r="10" fill="#64748B"/>
+  <!-- Plus (+) Symbol at Top-Right -->
+  <g fill="#E2F1F8" stroke="#2D3B4E" stroke-width="6" stroke-linejoin="round">
+    <path d="M750 314 h24 v36 h36 v24 h-36 v36 h-24 v-36 h-36 v-24 h36 z"/>
+  </g>
+  <!-- Storage Bar Recessed Slot -->
+  <rect x="206" y="454" width="612" height="116" rx="22" fill="url(#slot)"/>
+  <!-- 4 Category Segments: Cyan, Green, Purple, Orange -->
+  <rect x="220" y="468" width="140" height="88" rx="12" fill="#06D6F2"/>
+  <rect x="368" y="468" width="140" height="88" rx="12" fill="#10E87E"/>
+  <rect x="516" y="468" width="140" height="88" rx="12" fill="#B54CFF"/>
+  <rect x="664" y="468" width="140" height="88" rx="12" fill="#FF9F0A"/>
+</svg>

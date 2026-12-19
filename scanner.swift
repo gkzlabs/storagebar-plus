@@ -1,4 +1,4 @@
-// StorageBar scanner: measures free space and what is using it.
+// StorageBar+ scanner: measures free space and what is using it.
 import AppKit
 
 let fm = FileManager.default
@@ -6,29 +6,45 @@ let home = fm.homeDirectoryForCurrentUser.path
 let lowSpaceBytes: Int64 = 20_000_000_000          // bar turns red below this
 let fullScanEvery: TimeInterval = 30 * 60
 let freeSpaceEvery: TimeInterval = 60
-/// Folders that hold code. Override with:
-///   defaults write com.abdulfatiraziz.storagebar devRoots -array Developer Projects
-let devRoots: [String] = {
-    let names = UserDefaults.standard.stringArray(forKey: "devRoots")
-        ?? ["Developer", "Projects", "code", "src", "dev", "repos", "GitHub", "work"]
+/// Folders that hold code (Projects, node_modules, worktrees). Comes from Settings > Cleaning
+/// (`cln.paths`, e.g. ["~/Projects"]); legacy `devRoots` names are still read as a fallback.
+var devRoots: [String] {
+    let stored = UserDefaults.standard.stringArray(forKey: "cln.paths") ?? []
+    let raw: [String] = stored.isEmpty
+        ? (UserDefaults.standard.stringArray(forKey: "devRoots")
+            ?? ["Developer", "Projects", "code", "src", "dev", "repos", "GitHub", "work"]).map { "\(home)/\($0)" }
+        : stored.map { p in
+            if p == "~" { return home }
+            if p.hasPrefix("~/") { return home + String(p.dropFirst(1)) }
+            return p
+        }
     var seen = Set<String>()
-    return names.map { "\(home)/\($0)" }.filter { path in
+    return raw.filter { path in
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return false }
         // The disk is case-insensitive, so "code" and "Code" are the same folder: count it once.
-        guard fm.fileExists(atPath: path) else { return false }
         return seen.insert((path as NSString).resolvingSymlinksInPath.lowercased()).inserted
     }
-}()
+}
 
 // MARK: - Helpers
 
 extension String { var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) } }
 
-func fmt(_ bytes: Int64) -> String {
-    if bytes < 0 { return "?" }
+// ByteCountFormatter is expensive to allocate; the popover calls fmt() 20-30x per frame.
+private let fmtLock = NSLock()
+private let cachedFormatter: ByteCountFormatter = {
     let f = ByteCountFormatter()
     f.countStyle = .file
     f.allowedUnits = [.useGB, .useMB]
-    return f.string(fromByteCount: bytes)
+    return f
+}()
+
+func fmt(_ bytes: Int64) -> String {
+    if bytes < 0 { return "?" }
+    fmtLock.lock()
+    defer { fmtLock.unlock() }
+    return cachedFormatter.string(fromByteCount: bytes)
 }
 
 func short(_ path: String) -> String { path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path }
@@ -42,29 +58,43 @@ let childEnv: [String: String] = {
 }()
 
 @discardableResult
-func run(_ exe: String, _ args: [String], timeout: TimeInterval = 300) -> (out: String, code: Int32) {
+func run(_ exe: String, _ args: [String], timeout: TimeInterval = 300,
+         isCancelled: (() -> Bool)? = nil) -> (out: String, code: Int32) {
+    if isCancelled?() == true { return ("", -1) }
+
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
     p.arguments = args
     p.environment = childEnv
-    p.qualityOfService = .utility
+    p.qualityOfService = .background        // stays off the performance cores
     let pipe = Pipe()
     p.standardOutput = pipe
     p.standardError = FileHandle.nullDevice
     p.standardInput = FileHandle.nullDevice
     do { try p.run() } catch { return ("", -1) }
-    // Never let one stuck command (a privacy prompt, a dead mount) freeze the whole scan.
-    let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
+
+    // A timer source (not asyncAfter) so the Process is released the moment the command ends.
+    let timer = DispatchSource.makeTimerSource(queue: .global(qos: .background))
+    timer.schedule(deadline: .now() + timeout)
+    timer.setEventHandler {
+        guard p.isRunning else { return }
+        p.terminate()                       // SIGTERM first
+        DispatchQueue.global(qos: .background).asyncAfter(deadline: .now() + 2) {
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }   // then make sure
+        }
+    }
+    timer.resume()
+
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
-    killer.cancel()
+    timer.cancel()
     return (String(decoding: data, as: UTF8.self), p.terminationStatus)
 }
 
 @discardableResult
 func git(_ dir: String, _ args: String...) -> (out: String, code: Int32) {
-    run("/usr/bin/git", ["-C", dir] + args)
+    // --no-optional-locks กันเขียน .git/index ระหว่างสแกน ลด I/O และไม่ชนกับ IDE
+    run("/usr/bin/git", ["--no-optional-locks", "-C", dir] + args)
 }
 
 func lines(_ s: String) -> [String] { s.split(separator: "\n").map(String.init) }
@@ -73,14 +103,16 @@ func lines(_ s: String) -> [String] { s.split(separator: "\n").map(String.init) 
 let guarded = Set(["Desktop", "Documents", "Downloads", "Music", "Pictures", "Movies"].map { "\(home)/\($0)" })
 
 /// Sizes on disk for many paths at once (du -skx, batched).
-func duSizes(_ paths: [String]) -> [String: Int64] {
+/// `ignore` passes BSD `du -I <pattern>` so subtrees like node_modules are not walked twice.
+func duSizes(_ paths: [String], ignore: [String] = []) -> [String: Int64] {
     var result: [String: Int64] = [:]
+    let ignoreArgs = ignore.flatMap { ["-I", $0] }
     let normal = paths.filter { !guarded.contains($0) }
     var chunks = stride(from: 0, to: normal.count, by: 150).map { Array(normal[$0..<min($0 + 150, normal.count)]) }
     chunks += paths.filter { guarded.contains($0) }.map { [$0] }
     for chunk in chunks {
         let timeout: TimeInterval = chunk.count == 1 && guarded.contains(chunk[0]) ? 20 : 300
-        for line in lines(run("/usr/bin/du", ["-skx"] + chunk, timeout: timeout).out) {
+        for line in lines(run("/usr/bin/du", ["-skx"] + ignoreArgs + chunk, timeout: timeout).out) {
             let parts = line.split(separator: "\t", maxSplits: 1)
             if parts.count == 2, let kb = Int64(parts[0]) { result[String(parts[1])] = kb * 1024 }
         }
@@ -88,18 +120,28 @@ func duSizes(_ paths: [String]) -> [String: Int64] {
     return result
 }
 
-func device(_ path: String) -> Int? {
-    ((try? fm.attributesOfItem(atPath: path))?[.systemNumber] as? NSNumber)?.intValue
-}
-
 /// Sub-folders on the same disk. Mounts such as ~/OrbStack (NFS) are skipped: they hang when the app is closed.
+/// One resourceValues syscall per entry (isDirectory + volumeIdentifier together).
 func children(_ dir: String) -> [String] {
-    let dev = device(dir)
-    return ((try? fm.contentsOfDirectory(atPath: dir)) ?? [])
-        .filter { $0 != ".DS_Store" }
-        .map { "\(dir)/\($0)" }
-        .filter { ((try? fm.attributesOfItem(atPath: $0))?[.type] as? FileAttributeType) == .typeDirectory
-                  && device($0) == dev }
+    let dirURL = URL(fileURLWithPath: dir)
+    let keys: Set<URLResourceKey> = [.isDirectoryKey, .volumeIdentifierKey]
+    guard let parentVol = try? dirURL.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier,
+          let urls = try? fm.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: Array(keys))
+    else { return [] }
+
+    var result: [String] = []
+    result.reserveCapacity(urls.count)
+    for url in urls {
+        autoreleasepool {
+            guard url.lastPathComponent != ".DS_Store",
+                  let vals = try? url.resourceValues(forKeys: keys),
+                  vals.isDirectory == true,
+                  let childVol = vals.volumeIdentifier,
+                  childVol.isEqual(parentVol) else { return }
+            result.append(url.path)
+        }
+    }
+    return result
 }
 
 // MARK: - Model
@@ -118,19 +160,65 @@ struct Report {
     var caches: [Item] = []
     var media: [Item] = []
     var folders: [Item] = []
+    var volumes: [Vol] = []
     var trash: Int64 = -1
     var swap: Int64 = 0
     var apps: Int64 = 0
+    var systemVolumes: Int64 = 0          // cached df -k result (never run from SwiftUI body)
+    var devRootsSnapshot: [String] = []   // devRoots resolved once per scan
     var at = Date()
 }
 
 func totalBytes(_ items: [Item]) -> Int64 { items.reduce(0) { $0 + $1.bytes } }
 
-func diskSpace() -> (free: Int64, total: Int64) {
-    let v = try? URL(fileURLWithPath: home).resourceValues(
+func diskSpace(at mount: String = home) -> (free: Int64, total: Int64) {
+    let v = try? URL(fileURLWithPath: mount).resourceValues(
         forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey])
     return (v?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v?.volumeTotalCapacity ?? 0))
 }
+
+// MARK: - Drives
+
+struct Vol: Identifiable {
+    var name: String, mount: String, total: Int64, free: Int64, isInternal: Bool
+    var id: String { mount }
+    var used: Int64 { max(0, total - free) }
+}
+
+/// Local writable volumes: the boot disk plus anything plugged in. System helpers
+/// (Preboot, VM, Update) are read-only or hidden and never listed.
+func localVolumes() -> [Vol] {
+    let keys: [URLResourceKey] = [.volumeNameKey, .volumeTotalCapacityKey,
+                                  .volumeAvailableCapacityForImportantUsageKey,
+                                  .volumeIsInternalKey, .volumeIsLocalKey,
+                                  .volumeIsReadOnlyKey, .volumeIsBrowsableKey]
+    let urls = fm.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+    let found = urls.compactMap { url -> Vol? in
+        guard let v = try? url.resourceValues(forKeys: Set(keys)),
+              v.volumeIsLocal == true, v.volumeIsReadOnly != true, v.volumeIsBrowsable != false,
+              let total = v.volumeTotalCapacity, total > 0 else { return nil }
+        return Vol(name: v.volumeName ?? (url.path as NSString).lastPathComponent,
+                   mount: url.path, total: Int64(total),
+                   free: Int64(v.volumeAvailableCapacityForImportantUsage ?? 0),
+                   isInternal: v.volumeIsInternal ?? true)
+    }
+    // The boot volume is also reachable as /System/Volumes/Data: count each disk once, boot first.
+    var seen = Set<String>()
+    return found.sorted { a, b in
+        if (a.mount == "/") != (b.mount == "/") { return a.mount == "/" }
+        return a.name < b.name
+    }.filter { seen.insert("\($0.name)|\($0.total)").inserted }
+}
+
+/// Top-level folders of a volume, sized with du -x so the walk never leaves that disk.
+func folderSizes(on mount: String) -> [Item] {
+    let paths = children(mount)
+    let sizes = duSizes(paths)
+    return paths.map { Item(name: (($0 as NSString).lastPathComponent), path: $0, bytes: sizes[$0] ?? 0) }
+        .filter { $0.bytes > 0 }
+        .sorted { $0.bytes > $1.bytes }
+}
+
 
 /// Space used by macOS's own volumes (system, Preboot, Recovery, Update), read from df.
 func systemVolumesUsed() -> Int64 {
@@ -144,42 +232,116 @@ func systemVolumesUsed() -> Int64 {
 
 // MARK: - Scanning
 
-func mainRef(_ repo: String) -> String {
-    let head = git(repo, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").out.trimmed
-    if !head.isEmpty { return head }
-    for c in ["origin/main", "origin/master", "main", "master"]
-    where git(repo, "rev-parse", "--verify", "-q", c).code == 0 { return c }
-    return "HEAD"
+private struct RepoRefs {
+    let mainRef: String
+    let mainSHA: String
+    let remoteSHAs: Set<String>
 }
 
-func scanWorktrees() -> [Worktree] {
-    let gitDirs = lines(run("/usr/bin/find", ["-x"] + devRoots + ["-maxdepth", "4", "-name", ".git", "-type", "d",
-                                                         "-not", "-path", "*/node_modules/*"]).out)
-    var found: [(path: String, repo: String)] = []
-    for g in gitDirs {
-        let repo = String(g.dropLast(5))
-        let paths = lines(git(repo, "worktree", "list", "--porcelain").out)
-            .filter { $0.hasPrefix("worktree ") }.map { String($0.dropFirst(9)) }
-        for p in paths.dropFirst() where fm.fileExists(atPath: p) { found.append((p, repo)) }   // first = main checkout
-    }
-    let sizes = duSizes(found.map { $0.path })
-    var mains: [String: String] = [:]
-    return found.map { wt in
-        let main = mains[wt.repo] ?? mainRef(wt.repo)
-        mains[wt.repo] = main
-        let dirty = lines(git(wt.path, "status", "--porcelain").out).count
-        let head = git(wt.path, "rev-parse", "HEAD").out.trimmed
-        var state = "local"
-        if !head.isEmpty {
-            if git(wt.repo, "merge-base", "--is-ancestor", head, main).code == 0 { state = "merged" }
-            else if !git(wt.repo, "branch", "-r", "--contains", head).out.trimmed.isEmpty { state = "pushed" }
+/// ดึง main ref + remote branch tips ทั้งหมดของ repo ใน 1 git call
+private func loadRepoRefs(_ repo: String) -> RepoRefs {
+    let out = git(repo, "for-each-ref",
+                  "--format=%(refname:short)\t%(objectname)\t%(symref:short)",
+                  "refs/remotes/", "refs/heads/main", "refs/heads/master").out
+
+    var byName: [String: String] = [:]
+    var originHeadTarget: String?
+    var remoteSHAs = Set<String>()
+
+    for line in lines(out) {
+        let cols = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        guard cols.count >= 2 else { continue }
+        let name = cols[0], sha = cols[1]
+        let sym = cols.count >= 3 ? cols[2] : ""
+
+        if name == "origin/HEAD", !sym.isEmpty {
+            originHeadTarget = sym
+        } else {
+            byName[name] = sha
+            if name.contains("/") { remoteSHAs.insert(sha) }
         }
+    }
+
+    let candidates = [originHeadTarget, "origin/main", "origin/master", "main", "master"].compactMap { $0 }
+    for c in candidates {
+        if let sha = byName[c] {
+            return RepoRefs(mainRef: c, mainSHA: sha, remoteSHAs: remoteSHAs)
+        }
+    }
+    return RepoRefs(mainRef: "HEAD", mainSHA: "", remoteSHAs: remoteSHAs)
+}
+
+func scanWorktrees(roots: [String]) -> [Worktree] {
+    guard !roots.isEmpty else { return [] }
+    let gitDirs = lines(run("/usr/bin/find", ["-x"] + roots + [
+        "-maxdepth", "4", "-name", ".git", "-type", "d", "-not", "-path", "*/node_modules/*"
+    ]).out)
+
+    var found: [(path: String, repo: String, head: String)] = []
+
+    for g in gitDirs {
+        // 1. Fast-path: ถ้าไม่มี .git/worktrees หรือข้างในว่าง ข้ามได้เลย (0 git calls)
+        let wtDir = "\(g)/worktrees"
+        guard let entries = try? fm.contentsOfDirectory(atPath: wtDir), !entries.isEmpty else { continue }
+
+        let repo = String(g.dropLast(5))
+        let out = git(repo, "worktree", "list", "--porcelain").out
+
+        // 2. Parse ทั้ง path และ HEAD SHA ในรอบเดียว (ไม่ต้องยิง rev-parse HEAD)
+        var curPath: String?
+        var curHead = ""
+        var isFirst = true // ตัวแรกคือ main checkout
+
+        func flush() {
+            defer { curPath = nil; curHead = ""; isFirst = false }
+            guard !isFirst, let p = curPath, fm.fileExists(atPath: p) else { return }
+            found.append((path: p, repo: repo, head: curHead))
+        }
+
+        for line in lines(out) {
+            if line.hasPrefix("worktree ") {
+                if curPath != nil { flush() }
+                curPath = String(line.dropFirst(9))
+            } else if line.hasPrefix("HEAD ") {
+                curHead = String(line.dropFirst(5)).trimmed
+            }
+        }
+        if curPath != nil { flush() }
+    }
+
+    guard !found.isEmpty else { return [] }
+
+    let sizes = duSizes(found.map { $0.path })
+    var repoRefsCache: [String: RepoRefs] = [:]
+
+    return found.map { wt in
+        let refs = repoRefsCache[wt.repo] ?? {
+            let r = loadRepoRefs(wt.repo)
+            repoRefsCache[wt.repo] = r
+            return r
+        }()
+
+        let dirty = lines(git(wt.path, "status", "--porcelain").out).count
+        var state = "local"
+
+        if !wt.head.isEmpty {
+            if wt.head == refs.mainSHA {
+                state = "merged" // ตรงกับ main เป๊ะ → ไม่ต้องยิง merge-base
+            } else if git(wt.repo, "merge-base", "--is-ancestor", wt.head, refs.mainRef).code == 0 {
+                state = "merged"
+            } else if refs.remoteSHAs.contains(wt.head) {
+                state = "pushed" // ตรงกับ tip ของ remote branch → ไม่ต้องยิง branch -r --contains
+            } else if !git(wt.repo, "branch", "-r", "--contains", wt.head).out.trimmed.isEmpty {
+                state = "pushed"
+            }
+        }
+
         return Worktree(path: wt.path, repo: wt.repo, bytes: sizes[wt.path] ?? 0, dirty: dirty, state: state)
     }.sorted { $0.bytes > $1.bytes }
 }
 
-func scanNodeModules() -> [Item] {
-    let paths = lines(run("/usr/bin/find", ["-x"] + devRoots + ["-name", "node_modules", "-type", "d", "-prune"]).out)
+func scanNodeModules(roots: [String]) -> [Item] {
+    let paths = lines(run("/usr/bin/find", ["-x"] + roots + ["-name", "node_modules", "-type", "d", "-prune"]).out)
     let sizes = duSizes(paths)
     return paths.map { Item(name: short(String($0.dropLast("/node_modules".count))), path: $0, bytes: sizes[$0] ?? 0) }
         .sorted { $0.bytes > $1.bytes }
@@ -198,14 +360,19 @@ func scanCaches() -> [Item] {
 func scanMedia() -> [Item] {
     // Spotlight answers in under a second; walking the whole home folder with find took 10+ minutes.
     let query = "kMDItemContentTypeTree == 'public.audiovisual-content' && kMDItemFSSize > 10000000"
+    // iCloud Drive sits under Library but holds the user's own media, so it is not skipped.
+    let iCloud = "\(home)/Library/Mobile Documents/"
+    let skip = ["\(home)/Library/", "\(home)/.Trash/"]
     let files = lines(run("/usr/bin/mdfind", ["-onlyin", home, query]).out)
-        .filter { !$0.hasPrefix("\(home)/Library/") && !$0.hasPrefix("\(home)/.Trash/") }
+        .filter { path in path.hasPrefix(iCloud) || !skip.contains { path.hasPrefix($0) } }
     var byFolder: [String: (bytes: Int64, count: Int)] = [:]
     for file in files {
-        let size = ((try? fm.attributesOfItem(atPath: file))?[.size] as? NSNumber)?.int64Value ?? 0
-        let dir = (file as NSString).deletingLastPathComponent
-        byFolder[dir, default: (0, 0)].bytes += size
-        byFolder[dir, default: (0, 0)].count += 1
+        autoreleasepool {
+            let size = ((try? fm.attributesOfItem(atPath: file))?[.size] as? NSNumber)?.int64Value ?? 0
+            let dir = (file as NSString).deletingLastPathComponent
+            byFolder[dir, default: (0, 0)].bytes += size
+            byFolder[dir, default: (0, 0)].count += 1
+        }
     }
     return byFolder.map { Item(name: short($0.key), path: $0.key, bytes: $0.value.bytes,
                                note: "\($0.value.count) file\($0.value.count == 1 ? "" : "s")") }
@@ -215,7 +382,9 @@ func scanMedia() -> [Item] {
 func scanTrash() -> Int64 {
     let t = "\(home)/.Trash"
     guard (try? fm.contentsOfDirectory(atPath: t)) != nil else { return -1 }   // needs Full Disk Access
-    return duSizes([t])[t] ?? -1
+    let out = run("/usr/bin/du", ["-skx", t], timeout: 20).out
+    guard let kb = out.split(separator: "\t", maxSplits: 1).first.flatMap({ Int64($0) }) else { return -1 }
+    return kb * 1024
 }
 
 func scanSwap() -> Int64 {
@@ -225,28 +394,146 @@ func scanSwap() -> Int64 {
     return Int64(mb * 1_048_576)
 }
 
-func scanFolders() -> [Item] {
-    let skip = Set(["Library", ".Trash"].map { "\(home)/\($0)" } + devRoots)
-    var paths = children(home).filter { !skip.contains($0) }
-    for root in devRoots { paths += children(root).flatMap { children($0).isEmpty ? [$0] : children($0) } }
-    paths += children("\(home)/Library/Application Support") + children("\(home)/Library/Containers")
-    let sizes = duSizes(paths)
-    return paths.map { Item(name: short($0), path: $0, bytes: sizes[$0] ?? 0) }
+func scanFolders(roots: [String], profile: Bool = false) -> [Item] {
+    // .cache/.npm are already measured by scanCaches(); walking them again here was pure waste.
+    // Compare lowercased: the disk is case-insensitive, so children(home) can return "~/projects"
+    // while the configured root is "~/Projects" — a case-sensitive skip would du the whole root twice.
+    let skip = Set((["Library", ".Trash", "Applications", ".cache", ".npm"].map { "\(home)/\($0)" } + roots)
+        .map { $0.lowercased() })
+    let homePaths = children(home).filter { !skip.contains($0.lowercased()) }
+    let homeGuarded = homePaths.filter { guarded.contains($0) }
+    let homeNormal  = homePaths.filter { !guarded.contains($0) }
+
+    var devPaths: [String] = []
+    for root in roots {
+        devPaths += children(root).flatMap {
+            let sub = children($0)
+            return sub.isEmpty ? [$0] : sub
+        }
+    }
+    // node_modules is measured by scanNodeModules(); du skips it here so it must not be listed either.
+    devPaths.removeAll { ($0 as NSString).lastPathComponent.lowercased() == "node_modules" }
+
+    let appSupport = children("\(home)/Library/Application Support")
+    let containers = children("\(home)/Library/Containers")
+
+    func timedDU(_ label: String, _ paths: [String], ignore: [String] = []) -> [String: Int64] {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let res = duSizes(paths, ignore: ignore)
+        if profile {
+            let dt = CFAbsoluteTimeGetCurrent() - t0
+            let padded = label.padding(toLength: 16, withPad: " ", startingAt: 0)
+            print("  [scanFolders] \(padded) \(String(format: "%6.2fs", dt))  (\(paths.count) paths)")
+        }
+        return res
+    }
+
+    var sizes: [String: Int64] = [:]
+    if profile {
+        var slow: [(path: String, sec: Double, bytes: Int64)] = []
+        for p in homeNormal {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let sz = duSizes([p])[p] ?? 0
+            let dt = CFAbsoluteTimeGetCurrent() - t0
+            sizes[p] = sz
+            if dt >= 1.0 { slow.append((short(p), dt, sz)) }
+        }
+        print("  [scanFolders] home-normal      \(String(format: "%6.2fs", slow.reduce(0) { $0 + $1.sec }))  in slow paths (>=1s) of \(homeNormal.count)")
+        for s in slow.sorted(by: { $0.sec > $1.sec }) {
+            print("    \(s.path.padding(toLength: 28, withPad: " ", startingAt: 0)) \(String(format: "%6.2fs", s.sec))  (\(fmt(s.bytes)))")
+        }
+    } else {
+        sizes.merge(timedDU("home-normal", homeNormal)) { $1 }
+    }
+    sizes.merge(timedDU("home-guarded", homeGuarded)) { $1 }
+    sizes.merge(timedDU("devRoots", devPaths, ignore: ["node_modules"])) { $1 }
+    sizes.merge(timedDU("App Support", appSupport)) { $1 }
+    sizes.merge(timedDU("Containers", containers)) { $1 }
+
+    let allPaths = homeNormal + homeGuarded + devPaths + appSupport + containers
+    return allPaths.map { Item(name: short($0), path: $0, bytes: sizes[$0] ?? 0) }
         .sorted { $0.bytes > $1.bytes }
 }
 
-func scanAll() -> Report {
+func scanAll(profile: Bool = false) -> Report {
+    let lock = NSLock()
+    var timings: [(name: String, sec: Double)] = []
+    let totalStart = CFAbsoluteTimeGetCurrent()
+
+    func step<T>(_ name: String, _ work: () -> T) -> T {
+        guard profile else { return work() }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let result = work()
+        let dt = CFAbsoluteTimeGetCurrent() - t0
+        lock.lock()
+        timings.append((name, dt))
+        lock.unlock()
+        return result
+    }
+
     var r = Report()
-    r.worktrees = scanWorktrees()
-    r.nodeModules = scanNodeModules()
-    r.caches = scanCaches()
-    r.media = scanMedia()
-    r.trash = scanTrash()
-    r.swap = scanSwap()
-    r.folders = scanFolders()
-    let appDirs = ["/System/Volumes/Data/Applications", "\(home)/Applications"]
-    r.apps = duSizes(appDirs).values.reduce(0, +)
+    let roots = step("devRoots") { devRoots }
+    r.devRootsSnapshot = roots
+
+    r.volumes       = step("localVolumes")      { localVolumes() }
+    r.systemVolumes = step("systemVolumesUsed") { systemVolumesUsed() }
+    r.trash         = step("scanTrash")         { scanTrash() }
+    r.swap          = step("scanSwap")          { scanSwap() }
+
+    // Two lanes keep peak CPU/IO moderate (quiet background scan) while cutting wall time:
+    // lane 1 = the long folder walk, lane 2 = worktrees/node_modules/apps/caches/media in series.
+    let group = DispatchGroup()
+    let lane1 = DispatchQueue(label: "storagebar.scan.lane1", qos: .background)
+    let lane2 = DispatchQueue(label: "storagebar.scan.lane2", qos: .background)
+
+    var foldersRes: [Item] = []
+    var wtRes: [Worktree] = []
+    var nmRes: [Item] = []
+    var appsRes: Int64 = 0
+    var cachesRes: [Item] = []
+    var mediaRes: [Item] = []
+
+    group.enter()
+    lane1.async {
+        foldersRes = step("scanFolders") { scanFolders(roots: roots, profile: profile) }
+        group.leave()
+    }
+
+    group.enter()
+    lane2.async {
+        wtRes     = step("scanWorktrees")   { scanWorktrees(roots: roots) }
+        nmRes     = step("scanNodeModules") { scanNodeModules(roots: roots) }
+        appsRes   = step("scanApps") {
+            duSizes(["/System/Volumes/Data/Applications", "\(home)/Applications"]).values.reduce(0, +)
+        }
+        cachesRes = step("scanCaches")      { scanCaches() }
+        mediaRes  = step("scanMedia")       { scanMedia() }
+        group.leave()
+    }
+
+    group.wait()
+
+    r.folders     = foldersRes
+    r.worktrees   = wtRes
+    r.nodeModules = nmRes
+    r.apps        = appsRes
+    r.caches      = cachesRes
+    r.media       = mediaRes
     r.at = Date()
+
+    if profile {
+        let total = max(0.0001, CFAbsoluteTimeGetCurrent() - totalStart)
+        let sorted = timings.sorted { $0.sec > $1.sec }
+        print("\n=== scanAll() Profile (sorted by slowest) ===")
+        for t in sorted {
+            let pct = (t.sec / total) * 100
+            let bar = String(repeating: "█", count: max(1, Int((pct / 5).rounded())))
+            let name = t.name.padding(toLength: 18, withPad: " ", startingAt: 0)
+            print(String(format: "%@ %7.2fs  (%5.1f%%)  %@", name, t.sec, pct, bar))
+        }
+        print(String(format: "%@ %7.2fs  (100.0%%)", "TOTAL".padding(toLength: 18, withPad: " ", startingAt: 0), total))
+    }
+
     return r
 }
 
