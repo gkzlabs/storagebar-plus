@@ -1,4 +1,19 @@
-.DS_Store
+# Release & build artifacts
+dist/
+*.dmg
 *.zip
-build/
-*.iconset/
+*.app/
+*.icns
+.build/
+
+# Temporary CLI snapshots (root only — keep docs/ images used by README tracked)
+/out.png
+/snapshot*.png
+/bar-*.png
+/settings-*.png
+
+# macOS & Editor clutter
+.DS_Store
+._*
+.vscode/
+.idea/
