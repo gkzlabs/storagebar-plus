@@ -4,6 +4,18 @@ All notable changes to StorageBar+ are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [1.4] - 2026-12-28
+
+### Added
+- **`fastwalk.swift`** — directory sizer on `getattrlistbulk(2)` replacing the per-batch `du -skx` subprocesses: 128 KB attribute buffers, 2–4 workers per volume, `ATTR_CMN_FILEID` hardlink dedupe, `ATTR_DIR_MOUNTSTATUS` so other file systems (e.g. the `~/OrbStack` NFS mount) are skipped like `du -x`, `ATTR_FILE_ALLOCSIZE` for on-disk bytes.
+- CLI `--fastwalk <paths…> [--compare]` (also prints the `du` time and diff).
+- Escape hatch: `STORAGEBAR_DU=1` forces the old `du` walk (A/B checks).
+
+### Changed
+- **Full scan 49 s → 11.5 s** on a Mac mini M4 (`--report` wall time 46 s → 11.4 s); `--report` output identical before/after. `scanNodeModules` 7.3 s, `scanFolders` 6.2 s, `scanApps` 1.5 s.
+- TCC-guarded home folders (Desktop, Documents, Downloads, Music, Pictures, Movies) still use the timed `du` path so a pending privacy prompt cannot stall a worker.
+- CI: builds `fastwalk.swift`, new smoke step asserts `--fastwalk --compare` matches `du -skx` (including a hardlink fixture).
+
 ## [1.3] - 2026-12-28
 
 ### Added

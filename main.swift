@@ -3272,6 +3272,28 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-coverage"), i + 1 < 
     exit(0)
 }
 
+// `StorageBar+ --fastwalk <path...> [--compare]` — getattrlistbulk sizer; `--compare` also runs du.
+if CommandLine.arguments.contains("--fastwalk") {
+    let args = CommandLine.arguments
+    let compare = args.contains("--compare")
+    let paths = args.drop { $0 != "--fastwalk" }.dropFirst().filter { !$0.hasPrefix("--") }
+    for p in paths {
+        let t0 = Date()
+        let b = fastwalkSizes([p])[p] ?? 0
+        let dt = Date().timeIntervalSince(t0)
+        var line = String(format: "fastwalk %12lld  %6.2fs  %@", b, dt, p)
+        if compare {
+            let t1 = Date()
+            let d = duSizesSys([p])[p] ?? 0
+            let dt2 = Date().timeIntervalSince(t1)
+            let diff = d > 0 ? Double(b - d) / Double(d) * 100 : 0
+            line += String(format: "\n     du %12lld  %6.2fs  diff=%+.2f%%", d, dt2, diff)
+        }
+        print(line)
+    }
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = StorageBarApp()
 app.delegate = delegate

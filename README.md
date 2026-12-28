@@ -128,6 +128,7 @@ Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `
 | `--coverage` | Reconcile the measured areas against the APFS truth (`diskutil apfs list -plist`) and print the coverage table |
 | `--explain` | Fresh top-level walk of the places unexplained space can hide (TCC-aware; shows `needs Full Disk Access`) |
 | `--snapshot-coverage out.png [dark]` | Render the Settings › Coverage tab off-screen |
+| `--fastwalk <paths…> [--compare]` | Size paths with getattrlistbulk; `--compare` runs `du -skx` too and prints the diff |
 
 </details>
 
@@ -217,12 +218,13 @@ Measured on a Mac mini M4 (24 GB) with `--bench` — profile mode adds per-path 
 
 | Metric | Before (`--bench`) | After (`--bench`) |
 | --- | --- | --- |
-| Full scan (wall) | 138–158 s | **49 s** |
-| `scanFolders` | 101–107 s | 43 s (lane 1) |
-| `scanNodeModules` | 20–31 s | unchanged (~25–31 s, overlaps lane 1) |
-| `scanApps` | 10–12 s | 11 s (lane 2) |
-| `scanWorktrees` | 0.87 s | 0.6–0.8 s |
+| Full scan (wall) | 138–158 s | 49 s (v1.1) → **11.5 s** (v1.4 fastwalk) |
+| `scanFolders` | 101–107 s | 43 s → 6.2 s |
+| `scanNodeModules` | 20–31 s | 25–31 s → 7.3 s |
+| `scanApps` | 10–12 s | 11 s → 1.5 s |
+| `scanWorktrees` | 0.87 s | 0.6–0.8 s → 1.7 s |
 
+- **fastwalk (v1.4):** `fastwalk.swift` sizes directories with `getattrlistbulk(2)` — 128 KB attribute buffers, 2–4 worker threads on the same volume, `ATTR_CMN_FILEID` dedupe for hardlinks, `ATTR_DIR_MOUNTSTATUS` so mount points (e.g. `~/OrbStack` NFS) are never crossed, `ATTR_FILE_ALLOCSIZE` for on-disk bytes. Numbers match `du -skx` exactly (checked with `--fastwalk --compare` and `STORAGEBAR_DU=1 --report`: identical output), TCC-guarded home folders still go through the timed `du` path so a privacy prompt cannot stall the scan.
 - **Cached `df` / roots:** `systemVolumes` and `devRootsSnapshot` live on `Report` — no `/bin/df` inside a SwiftUI body.
 - **Two `qos: .background` lanes:** lane 1 = `scanFolders`; lane 2 = worktrees → `node_modules` → apps → caches → media (`NSLock` guards bench timings).
 - **Deduplicated `du` & APFS lowercase:** `du -skx -I node_modules` for dev folders, `.cache`/`.npm` skipped in the home walk, lowercased skip comparisons (`~/projects` vs `~/Projects`).

@@ -16,8 +16,7 @@ Thanks for helping improve StorageBar+.
 Compile a scratch binary before touching the installed app (catches errors early):
 
 ```bash
-swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 main.swift scanner.swift reclaim.swift \
-  -o /tmp/sb-test -framework AppKit
+swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 *.swift -o /tmp/sb-test -framework AppKit
 ```
 
 ## Before opening a PR

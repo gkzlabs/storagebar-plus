@@ -23,7 +23,7 @@ jobs:
         run: |
           mkdir -p build
           swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 \
-            main.swift scanner.swift reclaim.swift coverage.swift \
+            main.swift scanner.swift reclaim.swift coverage.swift fastwalk.swift \
             -o build/StorageBar -framework AppKit
 
       - name: Smoke — volumes, roots, login status, store
@@ -57,6 +57,16 @@ jobs:
             echo "::error::Docker rows reported as available while DOCKER_HOST=/nope"
             exit 1
           fi
+
+      - name: Smoke — fastwalk matches du -skx (including hardlink dedupe)
+        run: |
+          rm -rf build/fwtest && mkdir -p build/fwtest/a build/fwtest/b
+          dd if=/dev/zero of=build/fwtest/a/f1 bs=1024 count=512 2>/dev/null
+          dd if=/dev/zero of=build/fwtest/b/f2 bs=1024 count=256 2>/dev/null
+          ln build/fwtest/a/f1 build/fwtest/b/hardlink
+          out=$(./build/StorageBar --fastwalk --compare build/fwtest)
+          echo "$out"
+          printf '%s\n' "$out" | grep -q 'diff=+0.00%' || { echo "::error::fastwalk differs from du"; exit 1; }
 
       - name: Reclaim dry run is side-effect free
         run: ./build/StorageBar --reclaim-dry-run | head -30
