@@ -1162,7 +1162,7 @@ struct IconButton: View {
 // MARK: - Settings Window View
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, menuBar, cleaning, alerts, about
+    case general, menuBar, cleaning, alerts, coverage, about
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -1170,6 +1170,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .menuBar:  return "Menu Bar"
         case .cleaning: return "Cleaning"
         case .alerts:   return "Alerts"
+        case .coverage: return "Coverage"
         case .about:    return "About"
         }
     }
@@ -1179,6 +1180,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .menuBar:  return "menubar.rectangle"
         case .cleaning: return "sparkles"
         case .alerts:   return "bell"
+        case .coverage: return "chart.pie"
         case .about:    return "info.circle"
         }
     }
@@ -1194,6 +1196,7 @@ struct SettingsView: View {
     @State private var tab: SettingsTab
     @State private var previewWidth: CGFloat = 92
     @State private var confirmReset = false
+    @StateObject private var coverage = CoverageModel()
 
     init(store: Store, prefs: BarPrefs, initialTab: SettingsTab = .menuBar) {
         self.store = store
@@ -1237,6 +1240,7 @@ struct SettingsView: View {
                     case .menuBar:  menuBarTab
                     case .cleaning: cleaningTab
                     case .alerts:   alertsTab
+                    case .coverage: CoverageTabView(store: store, model: coverage)
                     case .about:    AboutView(store: store)
                     }
                 }
@@ -2105,6 +2109,244 @@ struct ReclaimSheet: View {
             msg += "\n\nNeeds care:\n" + care.map { "• \($0.title)" }.joined(separator: "\n")
         }
         return msg
+    }
+}
+
+// MARK: - Coverage tab (v1.3)
+
+final class CoverageModel: ObservableObject {
+    @Published var report: CoverageReport?
+    @Published var measuring = false
+    @Published var explaining = false
+    @Published var explainRows: [CoverageRow]?
+    private var loadedAt: Date?
+
+    /// Uses the scan the Store already has (never triggers a full scan from Settings).
+    func load(report: Report?, force: Bool = false) {
+        guard let report else { return }
+        if !force, let at = loadedAt, at == report.at, self.report != nil { return }
+        loadedAt = report.at
+        measuring = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let cr = coverageReport(report: report)
+            DispatchQueue.main.async {
+                self?.report = cr
+                self?.measuring = false
+            }
+        }
+    }
+
+    /// Synchronous variant for the CLI snapshot mode (no run loop).
+    func loadSync(scan: Report) {
+        loadedAt = scan.at
+        report = coverageReport(report: scan)
+    }
+
+    func explain() {
+        guard !explaining else { return }
+        explaining = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let rows = explainUnexplained()
+            DispatchQueue.main.async {
+                self?.explainRows = rows
+                self?.explaining = false
+            }
+        }
+    }
+}
+
+struct CoverageTabView: View {
+    @ObservedObject var store: Store
+    @ObservedObject var model: CoverageModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let cr = model.report {
+                summary(cr)
+                areasSection(cr)
+                if let rows = model.explainRows { explainSection(rows) }
+                footer
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Reconciling with the APFS volumes…").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 220)
+            }
+        }
+        .onAppear { model.load(report: store.report) }
+        .onChange(of: store.report?.at) { _, _ in model.load(report: store.report) }
+    }
+
+    // MARK: Summary card
+
+    private func summary(_ cr: CoverageReport) -> some View {
+        let pct = cr.dataBytes > 0 ? Int((Double(cr.unexplained) / Double(cr.dataBytes)) * 100) : 0
+        let warn = pct > 5
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("EXPLAINED").font(.system(size: 10.5, weight: .semibold)).tracking(0.6)
+                        .foregroundStyle(.tertiary)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(fmt(cr.dataCovered)).font(.system(size: 22, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                        Text("of \(fmt(cr.dataBytes)) on the Data volume")
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("UNEXPLAINED").font(.system(size: 10.5, weight: .semibold)).tracking(0.6)
+                        .foregroundStyle(warn ? Color.orange : Color.secondary)
+                    Text("\(fmt(cr.unexplained)) · \(pct)%")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(warn ? Color.orange : Color.secondary)
+                }
+            }
+            GeometryReader { geo in
+                let w = geo.size.width
+                let covered = cr.dataBytes > 0 ? max(0, min(1, Double(cr.dataCovered) / Double(cr.dataBytes))) : 0
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3).fill(warn ? Color.orange.opacity(0.75) : Color.primary.opacity(0.08))
+                    RoundedRectangle(cornerRadius: 3).fill(Color.accentColor.opacity(0.85))
+                        .frame(width: w * CGFloat(covered))
+                }
+            }
+            .frame(height: 6)
+            Text("Container \(cr.containerRef) · used \(fmt(cr.containerUsed)) · free \(fmt(cr.containerFree)) · purgeable \(fmt(cr.purgeable))")
+                .font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1)
+            ForEach(cr.notes, id: \.self) { note in
+                Text(note).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
+    }
+
+    // MARK: Area rows
+
+    private func areasSection(_ cr: CoverageReport) -> some View {
+        let rows = cr.dataAreas.filter { $0.bytes != 0 }.sorted { max(0, $0.bytes) > max(0, $1.bytes) }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("AREAS ON THE DATA VOLUME").font(.system(size: 10.5, weight: .semibold)).tracking(0.6)
+                .foregroundStyle(.tertiary)
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+                    areaRow(row)
+                    if idx < rows.count - 1 { Divider().opacity(0.35) }
+                }
+            }
+            .padding(.horizontal, 10)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
+            Text("diskutil = APFS truth · du = folder walk · report = last scan · docker system df = Docker breakdown")
+                .font(.system(size: 10)).foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func areaRow(_ r: CoverageRow) -> some View {
+        let denied = r.bytes < 0
+        return HStack(spacing: 8) {
+            Text(r.title).font(.system(size: 12, weight: .medium))
+                .lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(denied ? Color.secondary : Color.primary)
+            Spacer(minLength: 6)
+            if denied {
+                Button("Grant Access ↗") { openFullDiskAccess() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.orange)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.15), in: Capsule())
+            } else {
+                Text(fmt(r.bytes)).font(.system(size: 12, weight: .medium, design: .rounded))
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            Text(r.source == "docker system df" ? "docker df" : r.source).font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+                .frame(width: 70, alignment: .trailing).lineLimit(1)
+        }
+        .padding(.vertical, 5)
+        .help(r.note.isEmpty ? r.access : r.note)
+    }
+
+    // MARK: Explain
+
+    private func explainSection(_ rows: [CoverageRow]) -> some View {
+        let flat = flattenExplain(rows)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("WHERE THE REST IS").font(.system(size: 10.5, weight: .semibold)).tracking(0.6)
+                .foregroundStyle(.tertiary)
+            VStack(spacing: 0) {
+                ForEach(Array(flat.prefix(14).enumerated()), id: \.offset) { idx, item in
+                    HStack(spacing: 8) {
+                        Text(item.row.title).font(.system(size: 11.5, weight: item.depth == 0 ? .medium : .regular))
+                            .foregroundStyle(item.depth == 0 ? Color.primary : Color.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                            .padding(.leading, CGFloat(item.depth) * 14)
+                        Spacer(minLength: 6)
+                        if item.row.bytes < 0 {
+                            Text("needs Full Disk Access").font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color.orange)
+                        } else {
+                            Text(fmt(item.row.bytes)).font(.system(size: 11.5, design: .rounded))
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    if idx < min(flat.count, 14) - 1 { Divider().opacity(0.3) }
+                }
+            }
+            .padding(.horizontal, 10)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
+            if flat.count > 14 {
+                Text("+ \(flat.count - 14) more — run `StorageBar --explain` in Terminal for the full list")
+                    .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private func flattenExplain(_ rows: [CoverageRow], _ depth: Int = 0) -> [(row: CoverageRow, depth: Int)] {
+        var out: [(row: CoverageRow, depth: Int)] = []
+        for r in rows {
+            out.append((r, depth))
+            if depth < 1 { out += flattenExplain(r.children, depth + 1) }
+        }
+        return out
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Button {
+                model.explain()
+            } label: {
+                HStack(spacing: 5) {
+                    if model.explaining { ProgressView().controlSize(.mini) }
+                    else { Image(systemName: "magnifyingglass") }
+                    Text(model.explainRows == nil ? "Explain unexplained" : "Refresh explain")
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+            }
+            .disabled(model.explaining || model.measuring)
+            Spacer()
+            if !hasFullDiskAccess() {
+                Button("Grant Full Disk Access ↗") { openFullDiskAccess() }
+                    .buttonStyle(.link).font(.system(size: 11.5))
+            }
+        }
+    }
+
+    private func openFullDiskAccess() {
+        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(u)
+        }
     }
 }
 
@@ -2993,6 +3235,40 @@ if CommandLine.arguments.contains("--coverage") {
 // `StorageBar+ --explain` — fresh top-level walk of where unexplained space can hide.
 if CommandLine.arguments.contains("--explain") {
     print(explainText(explainUnexplained()))
+    exit(0)
+}
+
+// `StorageBar+ --snapshot-coverage out.png [dark]` renders the Settings › Coverage tab (design check).
+if let i = CommandLine.arguments.firstIndex(of: "--snapshot-coverage"), i + 1 < CommandLine.arguments.count {
+    let args = CommandLine.arguments
+    let store = Store()
+    let report = scanAll()
+    store.report = report
+    store.refreshFreeNow()
+    let model = CoverageModel()
+    model.loadSync(scan: report)
+    let dark = args.contains("dark")
+    let root = CoverageTabView(store: store, model: model)
+        .padding(18)
+        .frame(width: 480, alignment: .topLeading)
+        .background(dark ? Color(white: 0.16) : Color(white: 0.97))
+        .environment(\.colorScheme, dark ? .dark : .light)
+    _ = NSApplication.shared
+    let host = NSHostingView(rootView: root)
+    host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    host.frame = NSRect(x: 0, y: 0, width: 480, height: 620)
+    let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    win.contentView = host
+    win.setFrameOrigin(NSPoint(x: -3000, y: -3000))
+    win.orderFront(nil)
+    host.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    host.layoutSubtreeIfNeeded()
+    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+    }
+    win.orderOut(nil)
     exit(0)
 }
 
