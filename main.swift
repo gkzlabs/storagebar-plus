@@ -1681,9 +1681,34 @@ struct SettingsView: View {
 
 // MARK: - About (5th Settings tab)
 
+enum UpdateState {
+    case idle, checking
+    case done(UpdateInfo)
+    case failed(String)
+}
+
 struct AboutView: View {
     @ObservedObject var store: Store
     @State private var copied = false
+    @State private var copiedBrew = false
+    @State private var updateState: UpdateState = .idle
+
+    private var isChecking: Bool {
+        if case .checking = updateState { return true }
+        return false
+    }
+
+    private func runUpdateCheck() {
+        updateState = .checking
+        checkForUpdates { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let info): updateState = .done(info)
+                case .failure(let error): updateState = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
 
     private let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     private let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "dev"
@@ -1736,9 +1761,53 @@ struct AboutView: View {
                         Text(hasFullDiskAccess() ? "Granted" : "Not granted")
                             .foregroundStyle(hasFullDiskAccess() ? .green : .orange)
                     }
-                    Text("Local-only utility. No network calls, analytics, or telemetry.")
+                    Text("Local-only. No analytics or telemetry — the network is used only when you press Check for Updates.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            GroupBox("Updates") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button(isChecking ? "Checking…" : "Check for Updates") { runUpdateCheck() }
+                            .disabled(isChecking)
+                        if isChecking { ProgressView().controlSize(.small) }
+                        Spacer()
+                    }
+                    switch updateState {
+                    case .idle, .checking:
+                        EmptyView()
+                    case .done(let info):
+                        if info.hasUpdate {
+                            Label("v\(info.latest) available — you have v\(info.current)",
+                                  systemImage: "arrow.down.circle.fill")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.orange)
+                            HStack(spacing: 8) {
+                                Button("Open Release") { NSWorkspace.shared.open(info.releaseURL) }
+                                if info.isBrewInstall {
+                                    Button(copiedBrew ? "Copied" : "Copy brew upgrade") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(info.brewCommand, forType: .string)
+                                        copiedBrew = true
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedBrew = false }
+                                    }
+                                    .help(info.brewCommand)
+                                }
+                                Spacer()
+                            }
+                        } else {
+                            Text("You're up to date (v\(info.current)).")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    case .failed(let message):
+                        Text("Couldn't check: \(message)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -3270,6 +3339,18 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-coverage"), i + 1 < 
     }
     win.orderOut(nil)
     exit(0)
+}
+
+// `StorageBar+ --check-update` — GitHub Releases check; prints `current|latest|up-to-date[|brew]`.
+if CommandLine.arguments.contains("--check-update") {
+    switch checkForUpdatesSync() {
+    case .success(let info):
+        print(updateCLILine(info))
+        exit(0)
+    case .failure(let error):
+        print("error|\(error.localizedDescription)")
+        exit(1)
+    }
 }
 
 // `StorageBar+ --fastwalk <path...> [--compare]` — getattrlistbulk sizer; `--compare` also runs du.

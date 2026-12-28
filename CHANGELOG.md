@@ -6,6 +6,7 @@ All notable changes to StorageBar+ are documented here. The format follows [Keep
 
 ### Added
 - **Homebrew tap** — `brew install --cask gkzlabs/tap/storagebar-plus` ([gkzlabs/homebrew-tap](https://github.com/gkzlabs/homebrew-tap)); livecheck via GitHub latest release, `depends_on arch: :arm64`, `macos: :sequoia`, caveats for the ad-hoc signature + Full Disk Access.
+- **Check for Updates** (`updater.swift`): plain `URLSession` call to `api.github.com/repos/gkzlabs/storagebar-plus/releases/latest` (8 s timeout, no Sparkle, no third-party code). About tab shows *vX available* + **Open Release**, and **Copy brew upgrade** when the app runs from `/Applications` and a Homebrew Caskroom receipt exists. CLI: `--check-update` prints `current|latest|up-to-date[|brew]` (exit 1 + `error|…` on failure). `STORAGEBAR_UPDATE_ENDPOINT` overrides the endpoint for offline tests.
 
 ## [1.4] - 2026-12-28
 

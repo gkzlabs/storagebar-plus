@@ -18,7 +18,7 @@ jobs:
           APP="$RUNNER_TEMP/StorageBar+.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 \
-            main.swift scanner.swift reclaim.swift coverage.swift fastwalk.swift \
+            main.swift scanner.swift reclaim.swift coverage.swift fastwalk.swift updater.swift \
             -o "$APP/Contents/MacOS/StorageBar" -framework AppKit
           cp Info.plist "$APP/Contents/Info.plist"
           ./assets/build_icns.sh
