@@ -468,6 +468,19 @@ func reclaimItems(report: Report? = nil) -> [ReclaimItem] {
     return items
 }
 
+/// Cheap reclaimable estimate from the last scan: node_modules + caches + Trash (no extra disk walk).
+func reclaimableBytes(_ r: Report) -> Int64 {
+    totalBytes(r.nodeModules) + totalBytes(r.caches) + max(0, r.trash)
+}
+
+/// Pure decision for the reclaimable-space alert: threshold reached AND not already notified today.
+func reclaimAlertDue(reclaimable: Int64, thresholdGB: Int, lastNotified: Date?, now: Date = Date(),
+                     calendar: Calendar = .current) -> Bool {
+    guard thresholdGB > 0, reclaimable >= Int64(thresholdGB) * 1_000_000_000 else { return false }
+    if let last = lastNotified, calendar.isDate(last, inSameDayAs: now) { return false }
+    return true
+}
+
 /// One item by id, for CLI use. `nm.<path>` ids work without a scan.
 func reclaimItem(id: String) -> ReclaimItem? {
     if id.hasPrefix("nm.") {

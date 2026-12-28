@@ -5,12 +5,21 @@ All notable changes to StorageBar+ are documented here. The format follows [Keep
 ## [Unreleased]
 
 ### Changed
+- **Settings UX/UI overhaul (v1.5, all 6 tabs, 480×540 unchanged):** one design system — uppercase grey section headers (`.caption.weight(.semibold)` + secondary), 10pt grouped cards (`CardBox`), standard action rows (`ActionRow`: title/subtitle left, control right).
+  - **About:** `STORAGE & PRIVACY` / `UPDATES` / `DIAGNOSTICS` / `ATTRIBUTION` cards; Updates is one action row (status line left, **Check for Updates** → **Open Release ↗** + **Copy brew upgrade** when a Homebrew install); Diagnostics row with **Copy Diagnostics** → `Copied ✓` for 1.5 s.
+  - **Coverage:** summary card renamed **ACCOUNTED FOR** / **HIDDEN & SYSTEM**, single purgeable line, `Details ⌄` disclosure for the APFS container line; one orange **FDA banner** (`N areas are hidden by macOS privacy` + **Allow Access**) replaces the per-row Grant buttons (rows show a `Locked` pill); table uses SF Symbols + plain names (macOS System Files, System Temp & Logs, Homebrew Packages, App Support & Settings, Shared Users, Docker & Container VM with `Docker ~X GB · needs FDA for VM disk`); source column + legend replaced by hover tooltips (`<path> · measured via <source>`); hover quick actions (**Reclaim**, Reveal in Finder); footer **Inspect <X GB>** + **Technical** switch.
+  - **General:** Full Disk Access subtitle now *Required for Trash, Shared, and Container VM sizes*.
+  - **Cleaning:** `Hide categories smaller than` → **None (show all)**; new **RECLAIM** card with **Open Reclaim…** (opens the Reclaim sheet from Settings).
+  - **Alerts:** new **RECLAIMABLE SPACE** group (see Added).
+  - **Menu Bar:** unchanged reference layout (same header/card tokens now shared by every tab).
+  - CLI: `--snapshot-settings out.png coverage` renders the real Coverage tab (sync scan); `--snapshot-coverage out.png [dark] [technical]`.
 - **Single-pass fastwalk (v1.5 perf):** `scanFolders` and `scanNodeModules` now share one `getattrlistbulk(2)` traversal of the dev roots — the walker records the dev-folder buckets and *captures* `node_modules` subtrees by name (`Fastwalker.run(roots:buckets:capture:)`), so the separate `find` + second walk is gone. `--bench` **11.53 s → 6.7 s** (full `--report` 11.35 s → ~6.3 s); `scanFolders` 6.4 s incl. node_modules (dev single pass 1.95 s, home-normal 2.7 s), `scanApps` 1.1 s, `scanWorktrees` 1.0 s.
 - fastwalk now uses `min(10, cpu)` workers (was 4) — a short background burst instead of a long tail.
 - Node_modules totals unchanged: 34 dirs · 6.61 GB; `--report` folders/node_modules identical to `STORAGEBAR_DU=1 --report` (only actively-written dirs like `.hermes` / `OpenBot` drift by a few KB between runs).
 - New CLI helper `--single-pass <devRoot…>` (TSV `F`/`N` rows; used by the CI fixture test). `STORAGEBAR_TIMING=1` prints the per-stage `scanFolders` timings.
 
 ### Added
+- **Reclaimable-space alert** (Settings › Alerts › RECLAIMABLE SPACE): toggle + threshold (5 / 10 / 20 / 50 GB, default 10 GB), at most one notification per day (`al.lastReclaimNotified`), never deletes anything — tapping the notification opens the Reclaim sheet. Threshold lives in `reclaimAlertGB` (`al.reclaimGB`). CLI check: `--reclaim-alert-test <reclaimableGB> <thresholdGB> <none|today|yesterday>`.
 - **Homebrew tap** — `brew install --cask gkzlabs/tap/storagebar-plus` ([gkzlabs/homebrew-tap](https://github.com/gkzlabs/homebrew-tap)); livecheck via GitHub latest release, `depends_on arch: :arm64`, `macos: :sequoia`, caveats for the ad-hoc signature + Full Disk Access.
 - **Check for Updates** (`updater.swift`): plain `URLSession` call to `api.github.com/repos/gkzlabs/storagebar-plus/releases/latest` (8 s timeout, no Sparkle, no third-party code). About tab shows *vX available* + **Open Release**, and **Copy brew upgrade** when the app runs from `/Applications` and a Homebrew Caskroom receipt exists. CLI: `--check-update` prints `current|latest|up-to-date[|brew]` (exit 1 + `error|…` on failure). `STORAGEBAR_UPDATE_ENDPOINT` overrides the endpoint for offline tests.
 

@@ -76,6 +76,18 @@ jobs:
           check F "$root/projB/sub"
           check N "$root/projA/node_modules"
 
+      - name: Smoke — reclaimable alert decision (threshold + once per day)
+        run: |
+          check() {  # reclaimableGB thresholdGB last fire|skip
+            out=$(./build/StorageBar --reclaim-alert-test "$1" "$2" "$3")
+            echo "$out"
+            case "$out" in *"-> $4") ;; *) echo "::error::expected $4"; exit 1;; esac
+          }
+          check 100 10 none fire
+          check 100 10 today skip
+          check 100 10 yesterday fire
+          check 5 10 none skip
+
       - name: Smoke — check-update line format (network, 12 s budget)
         run: |
           out=$(./build/StorageBar --check-update || true)
