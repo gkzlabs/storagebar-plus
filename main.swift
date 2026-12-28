@@ -328,6 +328,19 @@ final class BarPrefs: ObservableObject {
     @Published var sendNotification: Bool { didSet { d.set(sendNotification, forKey: "al.notif"); onChange?() } }
     @Published var notifyOncePerDay: Bool { didSet { d.set(notifyOncePerDay, forKey: "al.once"); onChange?() } }
     @Published var showThresholdLine: Bool { didSet { d.set(showThresholdLine, forKey: "al.line"); onChange?() } }
+    // Reclaimable-space alert (v1.5): at most one notification per day, no auto-delete.
+    static let reclaimAlertChoices = [5, 10, 20, 50]
+    @Published var reclaimAlert: Bool { didSet { d.set(reclaimAlert, forKey: "al.reclaim"); onChange?() } }
+    @Published var reclaimAlertGB: Int {
+        didSet {
+            let allowed = BarPrefs.reclaimAlertChoices
+            if !allowed.contains(reclaimAlertGB) {
+                reclaimAlertGB = allowed.min { abs($0 - reclaimAlertGB) < abs($1 - reclaimAlertGB) } ?? 10
+                return
+            }
+            d.set(reclaimAlertGB, forKey: "al.reclaimGB"); onChange?()
+        }
+    }
 
     init() {
         self.launchAtLogin = d.bool(forKey: "gen.launch")
@@ -358,6 +371,8 @@ final class BarPrefs: ObservableObject {
         self.sendNotification = d.object(forKey: "al.notif") as? Bool ?? true
         self.notifyOncePerDay = d.object(forKey: "al.once") as? Bool ?? true
         self.showThresholdLine = d.object(forKey: "al.line") as? Bool ?? true
+        self.reclaimAlert = d.object(forKey: "al.reclaim") as? Bool ?? false
+        self.reclaimAlertGB = d.object(forKey: "al.reclaimGB") as? Int ?? 10
     }
 
     /// First run: seed from the legacy `devRoots` names that actually exist on this Mac.
@@ -383,6 +398,7 @@ final class BarPrefs: ObservableObject {
         devScanPaths = BarPrefs.defaultScanPaths(); minCategoryMB = 0
         thresholdMode = .gb; lowSpaceGB = 20; lowSpacePercent = 15
         applyToExternal = true; sendNotification = true; notifyOncePerDay = true; showThresholdLine = true
+        reclaimAlert = false; reclaimAlertGB = 10
     }
 
     func isLowSpace(_ v: Vol) -> Bool {
@@ -1190,18 +1206,82 @@ func hasFullDiskAccess() -> Bool {
     FileManager.default.isReadableFile(atPath: NSHomeDirectory() + "/.Trash")
 }
 
+// MARK: - Settings design system (v1.5)
+
+/// Uppercase grey section header — the same `.caption.weight(.semibold)` + secondary on all 6 tabs.
+struct SectionHeader: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption.weight(.semibold))
+            .tracking(0.6)
+            .foregroundStyle(.secondary)
+    }
+}
+
+/// Standard grouped card: corner radius 10pt, subtle fill + hairline stroke.
+struct CardBox<Content: View>: View {
+    private let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.08)))
+    }
+}
+
+/// Standard action row: title (+ optional subtitle) on the left, the control(s) on the right.
+struct ActionRow<Accessory: View>: View {
+    let title: String
+    let subtitle: String?
+    let subtitleColor: Color?
+    private let accessory: Accessory
+
+    init(_ title: String, subtitle: String? = nil, subtitleColor: Color? = nil,
+         @ViewBuilder accessory: () -> Accessory) {
+        self.title = title
+        self.subtitle = subtitle
+        self.subtitleColor = subtitleColor
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 12.5))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(subtitleColor ?? Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            Spacer(minLength: 8)
+            accessory
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var store: Store
     @ObservedObject var prefs: BarPrefs
+    let onOpenReclaim: (() -> Void)?
     @State private var tab: SettingsTab
     @State private var previewWidth: CGFloat = 92
     @State private var confirmReset = false
-    @StateObject private var coverage = CoverageModel()
+    @StateObject private var coverage: CoverageModel
 
-    init(store: Store, prefs: BarPrefs, initialTab: SettingsTab = .menuBar) {
+    init(store: Store, prefs: BarPrefs, initialTab: SettingsTab = .menuBar,
+         onOpenReclaim: (() -> Void)? = nil, coverageModel: CoverageModel? = nil) {
         self.store = store
         self.prefs = prefs
+        self.onOpenReclaim = onOpenReclaim
         _tab = State(initialValue: initialTab)
+        _coverage = StateObject(wrappedValue: coverageModel ?? CoverageModel())
     }
 
     var body: some View {
@@ -1240,7 +1320,7 @@ struct SettingsView: View {
                     case .menuBar:  menuBarTab
                     case .cleaning: cleaningTab
                     case .alerts:   alertsTab
-                    case .coverage: CoverageTabView(store: store, model: coverage)
+                    case .coverage: CoverageTabView(store: store, model: coverage, onOpenReclaim: onOpenReclaim)
                     case .about:    AboutView(store: store)
                     }
                 }
@@ -1282,7 +1362,7 @@ struct SettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Full Disk Access").font(.system(size: 12.5))
-                            Text(hasFullDiskAccess() ? "Granted — can measure Trash & System data" : "Required to measure Trash accurately")
+                            Text(hasFullDiskAccess() ? "Granted — can measure Trash, Shared and Container VM sizes" : "Required for Trash, Shared, and Container VM sizes")
                                 .font(.system(size: 11))
                                 .foregroundStyle(hasFullDiskAccess() ? Color.green : Color.orange)
                         }
@@ -1517,10 +1597,20 @@ struct SettingsView: View {
                 insetBox {
                     pickerRow("Hide categories smaller than") {
                         Picker("", selection: $prefs.minCategoryMB) {
-                            Text("Zero KB").tag(0)
+                            Text("None (show all)").tag(0)
                             Text("100 MB").tag(100)
                             Text("500 MB").tag(500)
-                        }.labelsHidden().frame(width: 110)
+                        }.labelsHidden().frame(width: 130)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                sectionHeader("RECLAIM")
+                insetBox {
+                    ActionRow("Reclaimable space", subtitle: "node_modules, caches, Trash and Docker data") {
+                        Button("Open Reclaim…") { onOpenReclaim?() }
+                            .controlSize(.small)
                     }
                 }
             }
@@ -1567,6 +1657,27 @@ struct SettingsView: View {
                         .opacity(prefs.sendNotification ? 1 : 0.45)
                     Divider().opacity(0.4)
                     toggleRow("Show threshold line on 7-day trend chart", isOn: $prefs.showThresholdLine)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                sectionHeader("RECLAIMABLE SPACE")
+                insetBox {
+                    toggleRow("Notify when reclaimable space is high", isOn: $prefs.reclaimAlert)
+                    if prefs.reclaimAlert {
+                        Divider().opacity(0.4)
+                        pickerRow("Notify when reclaimable exceeds") {
+                            Picker("", selection: $prefs.reclaimAlertGB) {
+                                ForEach(BarPrefs.reclaimAlertChoices, id: \.self) { g in Text("\(g) GB").tag(g) }
+                            }.labelsHidden().frame(width: 100)
+                        }
+                        Divider().opacity(0.4)
+                        Text("At most once a day. StorageBar+ never deletes anything by itself — the notification opens Reclaim and you choose.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
         }
@@ -1649,14 +1760,10 @@ struct SettingsView: View {
         }
     }
 
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text).font(.system(size: 10.5, weight: .semibold)).tracking(0.6).foregroundStyle(.tertiary)
-    }
+    private func sectionHeader(_ text: String) -> some View { SectionHeader(text) }
 
     private func insetBox<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08)))
+        CardBox { content() }
     }
 
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -1728,6 +1835,29 @@ struct AboutView: View {
         ].joined(separator: "\n")
     }
 
+    /// Left side of the UPDATES row — one short status line.
+    private var updateStatus: String {
+        switch updateState {
+        case .idle: return "Not checked yet — you have v\(appVersion)"
+        case .checking: return "Checking…"
+        case .done(let info): return info.hasUpdate ? "v\(info.latest) available" : "Up to date (v\(info.current))"
+        case .failed(let message): return message
+        }
+    }
+
+    private var updateStatusColor: Color {
+        switch updateState {
+        case .done(let info) where info.hasUpdate: return .orange
+        case .failed: return .orange
+        default: return .secondary
+        }
+    }
+
+    private var availableUpdate: UpdateInfo? {
+        if case .done(let info) = updateState, info.hasUpdate { return info }
+        return nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
@@ -1750,88 +1880,82 @@ struct AboutView: View {
 
             Divider()
 
-            GroupBox("Storage & Privacy") {
-                VStack(alignment: .leading, spacing: 6) {
-                    LabeledContent("History") {
-                        Text("~/Library/Application Support/StorageBar+/")
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                    }
-                    LabeledContent("Full Disk Access") {
-                        Text(hasFullDiskAccess() ? "Granted" : "Not granted")
-                            .foregroundStyle(hasFullDiskAccess() ? .green : .orange)
-                    }
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader("STORAGE & PRIVACY")
+                CardBox {
+                    ActionRow("History", subtitle: "~/Library/Application Support/StorageBar+/") { EmptyView() }
+                    Divider().opacity(0.4)
+                    ActionRow("Full Disk Access",
+                              subtitle: hasFullDiskAccess() ? "Granted" : "Not granted",
+                              subtitleColor: hasFullDiskAccess() ? .green : .orange) { EmptyView() }
+                    Divider().opacity(0.4)
                     Text("Local-only. No analytics or telemetry — the network is used only when you press Check for Updates.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            GroupBox("Updates") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Button(isChecking ? "Checking…" : "Check for Updates") { runUpdateCheck() }
-                            .disabled(isChecking)
-                        if isChecking { ProgressView().controlSize(.small) }
-                        Spacer()
-                    }
-                    switch updateState {
-                    case .idle, .checking:
-                        EmptyView()
-                    case .done(let info):
-                        if info.hasUpdate {
-                            Label("v\(info.latest) available — you have v\(info.current)",
-                                  systemImage: "arrow.down.circle.fill")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.orange)
-                            HStack(spacing: 8) {
-                                Button("Open Release") { NSWorkspace.shared.open(info.releaseURL) }
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader("UPDATES")
+                CardBox {
+                    ActionRow("Updates", subtitle: updateStatus, subtitleColor: updateStatusColor) {
+                        if let info = availableUpdate {
+                            HStack(spacing: 6) {
+                                Button("Open Release ↗") { NSWorkspace.shared.open(info.releaseURL) }
+                                    .controlSize(.small)
                                 if info.isBrewInstall {
-                                    Button(copiedBrew ? "Copied" : "Copy brew upgrade") {
+                                    Button(copiedBrew ? "Copied ✓" : "Copy brew upgrade") {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(info.brewCommand, forType: .string)
                                         copiedBrew = true
                                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedBrew = false }
                                     }
+                                    .controlSize(.small)
                                     .help(info.brewCommand)
                                 }
-                                Spacer()
                             }
                         } else {
-                            Text("You're up to date (v\(info.current)).")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                if isChecking { ProgressView().controlSize(.mini) }
+                                Button(isChecking ? "Checking…" : "Check for Updates") { runUpdateCheck() }
+                                    .controlSize(.small)
+                                    .disabled(isChecking)
+                            }
                         }
-                    case .failed(let message):
-                        Text("Couldn't check: \(message)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            GroupBox("Attribution") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Link("gkzlabs/storagebar-plus (Fork)",
-                         destination: URL(string: "https://github.com/gkzlabs/storagebar-plus")!)
-                    Link("abdulfatiraziz/storagebar (Upstream, MIT)",
-                         destination: URL(string: "https://github.com/abdulfatiraziz/storagebar")!)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            HStack {
-                Button(copied ? "Copied" : "Copy Diagnostics") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(diagnosticsText, forType: .string)
-                    copied = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                        copied = false
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader("DIAGNOSTICS")
+                CardBox {
+                    ActionRow("Diagnostics", subtitle: "System info, scan stats & version") {
+                        Button(copied ? "Copied ✓" : "Copy Diagnostics") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(diagnosticsText, forType: .string)
+                            copied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                        }
+                        .controlSize(.small)
                     }
                 }
-                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader("ATTRIBUTION")
+                CardBox {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Link("gkzlabs/storagebar-plus (Fork)",
+                             destination: URL(string: "https://github.com/gkzlabs/storagebar-plus")!)
+                        Link("abdulfatiraziz/storagebar (Upstream, MIT)",
+                             destination: URL(string: "https://github.com/abdulfatiraziz/storagebar")!)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .padding(16)
@@ -2227,14 +2351,25 @@ final class CoverageModel: ObservableObject {
 struct CoverageTabView: View {
     @ObservedObject var store: Store
     @ObservedObject var model: CoverageModel
+    let onOpenReclaim: (() -> Void)?
+    @State private var technical: Bool
+    @State private var showDetails = false
+    @State private var hoveredRow: String?
+
+    init(store: Store, model: CoverageModel, onOpenReclaim: (() -> Void)? = nil, initialTechnical: Bool = false) {
+        self.store = store
+        self.model = model
+        self.onOpenReclaim = onOpenReclaim
+        _technical = State(initialValue: initialTechnical)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             if let cr = model.report {
                 summary(cr)
                 areasSection(cr)
                 if let rows = model.explainRows { explainSection(rows) }
-                footer
+                footer(cr)
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -2247,31 +2382,78 @@ struct CoverageTabView: View {
         .onChange(of: store.report?.at) { _, _ in model.load(report: store.report) }
     }
 
+    // MARK: Human names, symbols, colours (plain-language table)
+
+    private struct AreaStyle {
+        let name: String
+        let symbol: String
+        let tint: Color
+        let path: String
+        let reclaimable: Bool
+    }
+
+    private func style(_ r: CoverageRow) -> AreaStyle {
+        switch r.id {
+        case "wt":             return .init(name: "Worktrees", symbol: "arrow.triangle.branch", tint: .green, path: "git worktrees", reclaimable: false)
+        case "nm":             return .init(name: "node_modules", symbol: "shippingbox.fill", tint: .orange, path: "~/…/node_modules", reclaimable: true)
+        case "cache":          return .init(name: "Caches", symbol: "archivebox.fill", tint: .purple, path: "~/Library/Caches", reclaimable: true)
+        case "media":          return .init(name: "Media", symbol: "photo.on.rectangle", tint: .pink, path: "~/Movies, Music, Pictures", reclaimable: false)
+        case "trash":          return .init(name: "Trash", symbol: "trash.fill", tint: .red, path: "~/.Trash", reclaimable: true)
+        case "apps":           return .init(name: "Apps", symbol: "square.grid.2x2.fill", tint: .blue, path: "/Applications", reclaimable: false)
+        case "appdata":        return .init(name: "App Data", symbol: "folder.fill", tint: .blue, path: "~/Library/Application Support", reclaimable: false)
+        case "tools":          return .init(name: "Dev Tools & Dot Folders", symbol: "terminal.fill", tint: .teal, path: "~ (dot folders)", reclaimable: false)
+        case "projects":       return .init(name: "Projects", symbol: "chevron.left.forwardslash.chevron.right", tint: .green, path: "~/Projects", reclaimable: false)
+        case "home":           return .init(name: "Documents & Home", symbol: "house.fill", tint: .blue, path: home, reclaimable: false)
+        case "var.library":    return .init(name: "Shared Library", symbol: "folder.fill", tint: .gray, path: "/Library", reclaimable: false)
+        case "var.homebrew":   return .init(name: "Homebrew Packages", symbol: "shippingbox.fill", tint: .brown, path: "/opt/homebrew", reclaimable: true)
+        case "var.private":    return .init(name: "System Temp & Logs", symbol: "doc.text.fill", tint: .gray, path: "/private/var", reclaimable: false)
+        case "var.datasystem": return .init(name: "macOS System Files", symbol: "gearshape.2.fill", tint: .gray, path: "/System/Volumes/Data/System", reclaimable: false)
+        case "var.shared":     return .init(name: "Shared Users", symbol: "person.2.fill", tint: .indigo, path: "/Users/Shared", reclaimable: false)
+        case "homelib":        return .init(name: "App Support & Settings", symbol: "slider.horizontal.3", tint: .blue, path: "~/Library", reclaimable: false)
+        case "docker":         return .init(name: "Docker & Container VM", symbol: "cube.fill", tint: .blue, path: "~/Library/Group Containers (OrbStack)", reclaimable: false)
+        default:               return .init(name: r.title, symbol: "folder", tint: .secondary, path: r.title, reclaimable: false)
+        }
+    }
+
+    private static let revealIDs: Set<String> = [
+        "cache", "trash", "apps", "appdata", "var.library", "var.homebrew", "var.private",
+        "var.datasystem", "var.shared", "homelib", "projects", "home"
+    ]
+
     // MARK: Summary card
 
     private func summary(_ cr: CoverageReport) -> some View {
         let pct = cr.dataBytes > 0 ? Int((Double(cr.unexplained) / Double(cr.dataBytes)) * 100) : 0
         let warn = pct > 5
+        let detailsVisible = technical || showDetails
+        let notes = cr.notes.filter { note in
+            let l = note.lowercased()
+            return !l.contains("purgeable") && !l.contains("need full disk access")
+        }
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
+            HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("EXPLAINED").font(.system(size: 10.5, weight: .semibold)).tracking(0.6)
-                        .foregroundStyle(.tertiary)
+                    Text("ACCOUNTED FOR")
+                        .font(.caption.weight(.semibold)).tracking(0.6)
+                        .foregroundStyle(Color.blue)
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text(fmt(cr.dataCovered)).font(.system(size: 22, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                        Text("of \(fmt(cr.dataBytes)) on the Data volume")
+                            .monospacedDigit().fixedSize()
+                        Text("of \(fmt(cr.dataBytes))")
                             .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                            .lineLimit(1).fixedSize()
                     }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("UNEXPLAINED").font(.system(size: 10.5, weight: .semibold)).tracking(0.6)
+                    Text("HIDDEN & SYSTEM")
+                        .font(.caption.weight(.semibold)).tracking(0.6)
                         .foregroundStyle(warn ? Color.orange : Color.secondary)
                     Text("\(fmt(cr.unexplained)) · \(pct)%")
                         .font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(warn ? Color.orange : Color.secondary)
                 }
+                .fixedSize()
             }
             GeometryReader { geo in
                 let w = geo.size.width
@@ -2283,74 +2465,171 @@ struct CoverageTabView: View {
                 }
             }
             .frame(height: 6)
-            Text("Container \(cr.containerRef) · used \(fmt(cr.containerUsed)) · free \(fmt(cr.containerFree)) · purgeable \(fmt(cr.purgeable))")
-                .font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1)
-            ForEach(cr.notes, id: \.self) { note in
+            if cr.purgeable > 0 {
+                Text("Includes \(fmt(cr.purgeable)) purgeable (macOS frees automatically)")
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+            }
+            if detailsVisible {
+                Text("Container \(cr.containerRef) · used \(fmt(cr.containerUsed)) · free \(fmt(cr.containerFree))")
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            ForEach(notes, id: \.self) { note in
                 Text(note).font(.system(size: 10.5)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Button { showDetails.toggle() } label: {
+                HStack(spacing: 3) {
+                    Text("Details")
+                    Image(systemName: detailsVisible ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(technical)
+            .help(technical ? "Always open in Technical mode" : "Container usage (APFS)")
         }
         .padding(12)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.07)))
     }
 
     // MARK: Area rows
 
     private func areasSection(_ cr: CoverageReport) -> some View {
         let rows = cr.dataAreas.filter { $0.bytes != 0 }.sorted { max(0, $0.bytes) > max(0, $1.bytes) }
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("AREAS ON THE DATA VOLUME").font(.system(size: 10.5, weight: .semibold)).tracking(0.6)
-                .foregroundStyle(.tertiary)
-            VStack(spacing: 0) {
+        let locked = cr.dataAreas.filter { $0.bytes < 0 }
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionHeader("ON THE DATA VOLUME")
+            if !locked.isEmpty { permissionBanner(locked) }
+            CardBox {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+                    if idx > 0 { Divider().padding(.leading, 32).opacity(0.35) }
                     areaRow(row)
-                    if idx < rows.count - 1 { Divider().opacity(0.35) }
                 }
             }
-            .padding(.horizontal, 10)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
-            Text("diskutil = APFS truth · du = folder walk · report = last scan · docker system df = Docker breakdown")
-                .font(.system(size: 10)).foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func areaRow(_ r: CoverageRow) -> some View {
-        let denied = r.bytes < 0
-        return HStack(spacing: 8) {
-            Text(r.title).font(.system(size: 12, weight: .medium))
-                .lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(denied ? Color.secondary : Color.primary)
+    /// The single place that asks for Full Disk Access (replaces the per-row buttons).
+    private func permissionBanner(_ locked: [CoverageRow]) -> some View {
+        let names = locked.map { style($0).name }
+        return HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 16))
+                .foregroundStyle(Color.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(locked.count) areas are hidden by macOS privacy")
+                    .font(.system(size: 12, weight: .medium))
+                Text(names.joined(separator: ", "))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 6)
+            Button("Allow Access") { openFullDiskAccess() }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.orange.opacity(0.3)))
+    }
+
+    private func areaRow(_ r: CoverageRow) -> some View {
+        let st = style(r)
+        let denied = r.bytes < 0
+        let hovered = hoveredRow == r.id
+        let dockerBytes = r.id == "docker" ? r.children.reduce(0) { $0 + max(0, $1.bytes) } : 0
+        let help = "\(st.path) · measured via \(r.source)" + (r.note.isEmpty ? "" : " · \(r.note)")
+        return HStack(spacing: 8) {
+            Image(systemName: st.symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(denied ? Color.secondary : st.tint)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(st.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(denied ? Color.secondary : Color.primary)
+                if technical {
+                    Text(st.path)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                if dockerBytes > 0 {
+                    Text("Docker ~\(fmt(dockerBytes)) · needs FDA for VM disk")
+                        .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 6)
+            if hovered && !denied {
+                HStack(spacing: 6) {
+                    if st.reclaimable {
+                        Button { onOpenReclaim?() } label: {
+                            Label("Reclaim", systemImage: "arrow.clockwise.circle")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.mini)
+                        .help("Open Reclaim — review before anything is deleted")
+                    }
+                    if Self.revealIDs.contains(r.id) {
+                        Button { reveal(r) } label: {
+                            Image(systemName: "folder").font(.system(size: 11))
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.mini)
+                        .help("Reveal in Finder")
+                    }
+                }
+            }
             if denied {
-                Button("Grant Access ↗") { openFullDiskAccess() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.orange)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.15), in: Capsule())
+                HStack(spacing: 3) {
+                    Image(systemName: "lock.fill").font(.system(size: 9, weight: .semibold))
+                    Text("Locked").font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Color.primary.opacity(0.06), in: Capsule())
             } else {
                 Text(fmt(r.bytes)).font(.system(size: 12, weight: .medium, design: .rounded))
                     .monospacedDigit().foregroundStyle(.secondary)
             }
-            Text(r.source == "docker system df" ? "docker df" : r.source).font(.system(size: 9.5))
-                .foregroundStyle(.tertiary)
-                .frame(width: 70, alignment: .trailing).lineLimit(1)
+            if technical {
+                Text(r.source == "docker system df" ? "docker df" : r.source)
+                    .font(.system(size: 9.5)).foregroundStyle(.secondary)
+                    .frame(width: 64, alignment: .trailing).lineLimit(1)
+            }
         }
-        .padding(.vertical, 5)
-        .help(r.note.isEmpty ? r.access : r.note)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(hovered ? Color.primary.opacity(0.035) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { hoveredRow = r.id }
+            else if hoveredRow == r.id { hoveredRow = nil }
+        }
+        .help(help)
     }
 
-    // MARK: Explain
+    private func reveal(_ r: CoverageRow) {
+        var path = style(r).path
+        if path.hasPrefix("~/") { path = home + String(path.dropFirst(1)) }
+        if FileManager.default.fileExists(atPath: path) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        }
+    }
+
+    // MARK: Explain ("Inspect")
 
     private func explainSection(_ rows: [CoverageRow]) -> some View {
         let flat = flattenExplain(rows)
         return VStack(alignment: .leading, spacing: 6) {
-            Text("WHERE THE REST IS").font(.system(size: 10.5, weight: .semibold)).tracking(0.6)
-                .foregroundStyle(.tertiary)
-            VStack(spacing: 0) {
+            SectionHeader("WHERE THE REST IS")
+            CardBox {
                 ForEach(Array(flat.prefix(14).enumerated()), id: \.offset) { idx, item in
                     HStack(spacing: 8) {
                         Text(item.row.title).font(.system(size: 11.5, weight: item.depth == 0 ? .medium : .regular))
@@ -2366,16 +2645,13 @@ struct CoverageTabView: View {
                                 .monospacedDigit().foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
                     if idx < min(flat.count, 14) - 1 { Divider().opacity(0.3) }
                 }
             }
-            .padding(.horizontal, 10)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.07)))
             if flat.count > 14 {
                 Text("+ \(flat.count - 14) more — run `StorageBar --explain` in Terminal for the full list")
-                    .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
             }
         }
     }
@@ -2391,7 +2667,7 @@ struct CoverageTabView: View {
 
     // MARK: Footer
 
-    private var footer: some View {
+    private func footer(_ cr: CoverageReport) -> some View {
         HStack(spacing: 8) {
             Button {
                 model.explain()
@@ -2399,16 +2675,17 @@ struct CoverageTabView: View {
                 HStack(spacing: 5) {
                     if model.explaining { ProgressView().controlSize(.mini) }
                     else { Image(systemName: "magnifyingglass") }
-                    Text(model.explainRows == nil ? "Explain unexplained" : "Refresh explain")
+                    Text(model.explainRows == nil ? "Inspect \(fmt(cr.unexplained))" : "Refresh Inspect")
                 }
                 .font(.system(size: 11.5, weight: .semibold))
             }
             .disabled(model.explaining || model.measuring)
             Spacer()
-            if !hasFullDiskAccess() {
-                Button("Grant Full Disk Access ↗") { openFullDiskAccess() }
-                    .buttonStyle(.link).font(.system(size: 11.5))
+            HStack(spacing: 6) {
+                Text("Technical").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Toggle("", isOn: $technical).labelsHidden().toggleStyle(.switch).controlSize(.mini)
             }
+            .help("Show full paths and where each number was measured")
         }
     }
 
@@ -2416,6 +2693,23 @@ struct CoverageTabView: View {
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
             NSWorkspace.shared.open(u)
         }
+    }
+}
+
+extension StorageBarApp: UNUserNotificationCenterDelegate {
+    /// Show banners while the app is active too (the default presentation option is silent).
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
+    /// Tapping the reclaimable-space alert opens Reclaim — nothing is deleted automatically.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.notification.request.identifier.hasPrefix("reclaim") {
+            DispatchQueue.main.async { [weak self] in self?.openReclaim() }
+        }
+        completionHandler()
     }
 }
 
@@ -2443,6 +2737,8 @@ final class StorageBarApp: NSObject, NSApplicationDelegate {
         status.button?.imagePosition = .imageLeading
         status.button?.target = self
         status.button?.action = #selector(togglePanel)
+        // Notification taps: the reclaimable-space alert opens the Reclaim sheet (see the delegate extension).
+        UNUserNotificationCenter.current().delegate = self
 
         // Drives can come and go while the app runs (and sleep/wake can drop them silently).
         let nc = NSWorkspace.shared.notificationCenter
@@ -2517,7 +2813,8 @@ final class StorageBarApp: NSObject, NSApplicationDelegate {
     /// Open (or focus) the app's own Settings window.
     func openSettings() {
         if settingsWindow == nil {
-            let host = NSHostingController(rootView: SettingsView(store: store, prefs: prefs))
+            let host = NSHostingController(rootView: SettingsView(store: store, prefs: prefs,
+                                                                  onOpenReclaim: { [weak self] in self?.openReclaim() }))
             let w = NSWindow(contentViewController: host)
             w.title = "StorageBar+ Settings"
             w.styleMask = [.titled, .closable]
@@ -2575,7 +2872,7 @@ final class StorageBarApp: NSObject, NSApplicationDelegate {
         updateBar()
         restartTimers()
         applyLoginItem()
-        if prefs.sendNotification && notifAuthorized == nil { requestNotificationsIfNeeded() }
+        if (prefs.sendNotification || prefs.reclaimAlert) && notifAuthorized == nil { requestNotificationsIfNeeded() }
     }
 
     /// Launch at login via SMAppService (macOS 13+; the app is signed ad-hoc, so failures are logged, not fatal).
@@ -2657,6 +2954,28 @@ final class StorageBarApp: NSObject, NSApplicationDelegate {
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: "low-\(low.mount)", content: content, trigger: nil))
         d.set(Date(), forKey: "al.lastNotified")
+    }
+
+    /// Reclaimable-space alert (v1.5): threshold from Alerts › RECLAIMABLE SPACE, at most one notification
+    /// per day, never deletes anything. A tap opens the Reclaim sheet (delegate above).
+    func checkReclaimable() {
+        guard prefs.reclaimAlert, let report = store.report else { return }
+        let reclaimable = reclaimableBytes(report)
+        let d = UserDefaults.standard
+        let due = reclaimAlertDue(reclaimable: reclaimable, thresholdGB: prefs.reclaimAlertGB,
+                                  lastNotified: d.object(forKey: "al.lastReclaimNotified") as? Date,
+                                  now: Date())
+        guard due else { return }
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }   // CLI test modes: skip
+        requestNotificationsIfNeeded()
+        guard notifAuthorized == true else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "StorageBar+ — reclaimable space is high"
+        content.body = "\(fmt(reclaimable)) can be reclaimed (threshold \(prefs.reclaimAlertGB) GB). Open Reclaim to review."
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "reclaim-alert", content: content, trigger: nil))
+        d.set(Date(), forKey: "al.lastReclaimNotified")
     }
 
     // MARK: - Mount / unmount / wake
@@ -2775,6 +3094,7 @@ final class StorageBarApp: NSObject, NSApplicationDelegate {
 
     func updateBar() {
         checkLowSpace()
+        checkReclaimable()
         let barAppearance = menuBarDrawingAppearance()
         let vols = Array(prefs.visibleVolumes(from: store.volumes).prefix(4))
         let watched = store.volumes.first { $0.mount == store.watchedMount }
@@ -3156,7 +3476,16 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-settings"), i + 1 < 
     let dark = args.contains("dark")
     let tabArg = args.count > i + 2 ? args[i + 2] : "menuBar"
     let initialTab = SettingsTab(rawValue: tabArg) ?? .menuBar
-    let root = SettingsView(store: store, prefs: prefs, initialTab: initialTab)
+    // The Coverage tab needs a real scan (positions, sizes); load it synchronously so the snapshot is stable.
+    var coverageModel: CoverageModel?
+    if initialTab == .coverage {
+        let report = scanAll()
+        store.report = report
+        let m = CoverageModel()
+        m.loadSync(scan: report)
+        coverageModel = m
+    }
+    let root = SettingsView(store: store, prefs: prefs, initialTab: initialTab, coverageModel: coverageModel)
         .background(dark ? Color(white: 0.16) : Color(white: 0.97))
         .environment(\.colorScheme, dark ? .dark : .light)
     _ = NSApplication.shared
@@ -3317,7 +3646,8 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-coverage"), i + 1 < 
     let model = CoverageModel()
     model.loadSync(scan: report)
     let dark = args.contains("dark")
-    let root = CoverageTabView(store: store, model: model)
+    let technical = args.contains("technical")
+    let root = CoverageTabView(store: store, model: model, initialTechnical: technical)
         .padding(18)
         .frame(width: 480, alignment: .topLeading)
         .background(dark ? Color(white: 0.16) : Color(white: 0.97))
@@ -3390,6 +3720,23 @@ if CommandLine.arguments.contains("--fastwalk") {
         }
         print(line)
     }
+    exit(0)
+}
+
+// `StorageBar+ --reclaim-alert-test <reclaimableGB> <thresholdGB> <none|today|yesterday>` — the
+// reclaimable-alert decision (threshold + once-per-day) without posting any notification.
+if let i = CommandLine.arguments.firstIndex(of: "--reclaim-alert-test"), i + 3 < CommandLine.arguments.count {
+    let reclaimableGB = Int64(CommandLine.arguments[i + 1]) ?? 0
+    let thresholdGB = Int(CommandLine.arguments[i + 2]) ?? 10
+    let lastArg = CommandLine.arguments[i + 3]
+    let now = Date()
+    let cal = Calendar.current
+    var last: Date?
+    if lastArg == "today" { last = now }
+    else if lastArg == "yesterday" { last = cal.date(byAdding: .day, value: -1, to: now) }
+    let fire = reclaimAlertDue(reclaimable: reclaimableGB * 1_000_000_000, thresholdGB: thresholdGB,
+                               lastNotified: last, now: now, calendar: cal)
+    print("reclaimable=\(reclaimableGB)GB threshold=\(thresholdGB)GB last=\(lastArg) -> \(fire ? "fire" : "skip")")
     exit(0)
 }
 

@@ -67,7 +67,8 @@ Regenerate README media (after UI changes):
 BIN=~/Applications/StorageBar+.app/Contents/MacOS/StorageBar   # CFBundleExecutable = StorageBar
 $BIN --snapshot docs/screenshot-light.png
 $BIN --snapshot docs/screenshot-dark.png dark
-$BIN --snapshot-settings docs/settings-general.png general   # general | menuBar | cleaning | alerts | about
+$BIN --snapshot-settings docs/settings-general.png general   # general | menuBar | cleaning | alerts | coverage | about
+$BIN --snapshot-coverage docs/coverage-light.png              # [dark] [technical]
 swift tools/make-banner.swift docs/icon.png docs/screenshot-dark.png docs/banner.png
 ```
 
@@ -177,8 +178,9 @@ Per-drive options: visibility, reorder, 3-character ASCII alias (`A–Z`, `0–9
 - **Menu Bar:** live preview + measured width, layout mode, compact/color toggles, drives & aliases editor (with validation).
 - **Cleaning:** merged/pushed-only, confirm before delete, move to Trash vs `git worktree remove`, dev scan folders via `NSOpenPanel` (de-duplicated), hide categories under `100 MB` / `500 MB`.
 - **Alerts:** low-space rule (`5–500 GB` or `5–50%`), apply to external drives, `UNUserNotificationCenter` notifications with optional once-per-day cap (`al.lastNotified`), dashed threshold line on the 7-day chart.
-- **Coverage (v1.3):** reconciliation against the APFS truth — explained vs unexplained on the Data volume, every measured area with its source (`diskutil` / `du` / `report` / `docker df`) and access level, orange highlight when unexplained > 5%, **Explain unexplained** drill, **Grant Access ↗** for TCC-blocked areas.
-- **About:** version/build, bundle ID, watched mount, history path, Full Disk Access state, **Check for Updates** (GitHub Releases API — shows *v1.5 available* with Open Release, plus **Copy brew upgrade** when installed via the Homebrew cask), attribution links, and **Copy Diagnostics**.
+- **Coverage (v1.5 UI):** **ACCOUNTED FOR** vs **HIDDEN & SYSTEM** (orange when unexplained > 5%) with a blue/orange split bar, one purgeable line, **Details ⌄** for the APFS container line; a single orange banner (**N areas are hidden by macOS privacy** + **Allow Access**) covers every TCC-blocked row (rows show a `Locked` pill); plain-language rows with SF Symbols (macOS System Files, System Temp & Logs, Homebrew Packages, App Support & Settings, Shared Users, Docker & Container VM); source/path live in hover tooltips (`<path> · measured via <source>`), hover quick actions (**Reclaim**, Reveal in Finder); footer **Inspect <X GB>** + **Technical** switch (full paths + source column).
+- **About (v1.5 UI):** `STORAGE & PRIVACY`, `UPDATES` (status line + **Check for Updates** → **Open Release ↗** + **Copy brew upgrade** on Homebrew installs), `DIAGNOSTICS` (**Copy Diagnostics**), `ATTRIBUTION`.
+- **Alerts:** low-space threshold + notifications & chart, plus **RECLAIMABLE SPACE** — notify when reclaimable (node_modules + caches + Trash) exceeds 5/10/20/50 GB (default 10 GB), at most once a day; tapping the notification opens Reclaim (no auto-delete).
 
 ### 5. Mount / unmount / wake awareness
 
