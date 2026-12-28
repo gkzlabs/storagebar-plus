@@ -5,7 +5,7 @@
 # StorageBar+
 
 **See what's eating your Mac's disk — right from the menu bar.**
-A multi-drive fork of StorageBar for developers: internal + external volumes, git worktrees, `node_modules`, caches, dev tools and AI CLIs, media, apps and macOS "System Data" — with safe one-click cleanup.
+A multi-drive fork of StorageBar for developers: internal + external volumes, git worktrees, `node_modules`, caches, dev tools and AI CLIs, media, apps and macOS "System Data" — with safe one-click cleanup and a Reclaim window for Docker, package caches and temp files.
 
 macOS 15+ · Apple Silicon · SwiftUI · MIT · Free
 
@@ -13,7 +13,7 @@ macOS 15+ · Apple Silicon · SwiftUI · MIT · Free
 
 </div>
 
-> **Repo & release status:** Planned for [gkzlabs/storagebar-plus](https://github.com/gkzlabs/storagebar-plus). Until the repository and first GitHub Release artifacts (`.dmg` / `.zip`) are published, install from source below.
+> **Repo:** [gkzlabs/storagebar-plus](https://github.com/gkzlabs/storagebar-plus) · releases carry the `.dmg` / `.zip` + `SHA256SUMS.txt`; `CHANGELOG.md` lists what changed in each version.
 
 > **Privacy:** Runs fully offline. No network calls, analytics, telemetry, or account. The only network activity is the `git fetch` you trigger when cleaning worktrees.
 
@@ -77,6 +77,12 @@ Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `
 </p>
 
 <p align="center">
+  <img src="docs/reclaim-light.png" alt="StorageBar+ Reclaim window: Docker, package caches, needs-care group, selected total" width="420">
+  &nbsp;&nbsp;
+  <img src="docs/reclaim-dark.png" alt="StorageBar+ Reclaim window in dark mode" width="420">
+</p>
+
+<p align="center">
   <img src="docs/settings-menuBar.png" alt="StorageBar+ Settings: Menu Bar tab with live preview and drive aliases" width="420">
   &nbsp;&nbsp;
   <img src="docs/settings-about.png" alt="StorageBar+ Settings: About tab" width="420">
@@ -88,6 +94,7 @@ Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `
 
 - **Popover:** Click the menu bar item. Click a card in **ALL DRIVES (N)** to switch both the panel and the menu bar to that drive; click a row to expand its folders; click a folder to open it in Finder.
 - **Clean worktrees:** Toolbar button (**Clean worktrees** / **Free up …**) removes only worktrees that have no uncommitted changes, whose commits are already merged or pushed, and that no app or terminal is using. It asks first and respects **Settings → Cleaning** (move to Trash vs `git worktree remove`, confirmation, merged/pushed-only).
+- **Reclaim (v1.2):** The **Reclaim…** button in the footer opens a window that measures what can actually be freed — Docker images/build cache/volumes (only when the Docker daemon is already running), package-manager caches, browser downloads, `$TMPDIR` tool caches, Trash and `node_modules`. Safe items are pre-ticked; anything riskier sits in a separate **Needs care** box you have to tick yourself. Every run asks for confirmation first, records the exact command it ran in `reclaim-log.json`, and verifies the result.
 - **Settings:** Gear button opens the 5-tab window — changes apply immediately, no restart.
 - **Rescan / Quit:** `⟳` triggers a full scan now; the power button quits.
 - **Dev folders:** Settings → Cleaning → **+ Add Folder** (defaults to the legacy `~/Developer`, `~/Projects`, `~/code`… roots that exist on the Mac).
@@ -108,6 +115,10 @@ Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `
 | `--snapshot out.png [dark] [--watch <mount>]` | Render the popover off-screen |
 | `--snapshot-settings out.png [tab] [dark]` | Render a Settings tab (`general`, `menuBar`, `cleaning`, `alerts`, `about`) |
 | `--snapshot-bar out.png [stacked\|inline\|bars\|single]` | Render the real menu bar button |
+| `--reclaim-list [--scan]` | List reclaim items as `id\|tier\|bytes\|state` (`--scan` adds `node_modules`) |
+| `--reclaim-dry-run [id ...]` | Measure only; print the command each item would run |
+| `--reclaim-run <id> --yes` | Run one reclaim item and append it to the ledger |
+| `--snapshot-reclaim out.png [dark]` | Render the Reclaim window off-screen |
 
 </details>
 
@@ -157,6 +168,27 @@ Debounced `NSWorkspace` observers (mount, unmount, rename, wake) refresh volumes
 - `assets/AppIcon.iconset` → `AppIcon.icns` (rebuild with `./assets/build_icns.sh`).
 - `assets/MenuBarIcon/` template image → `Contents/Resources/MenuBarIcon.png` + `@2x`; used in **Single** mode for **every** drive (internal and external show the same glyph; SF `internaldrive` is only a fallback when the resource is missing). Loading the 1x bitmap and letting the button upscale blurs the outline; the app loads the `@2x` rep.
 - History lives in `~/Library/Application Support/StorageBar+/history.json` (separate from upstream `StorageBar/`).
+
+### 7. Reclaim (v1.2)
+
+Measure → confirm → run → verify, with a fixed allowlist of commands in `reclaim.swift` (no free-form shell, no `sudo`).
+
+| Group | Items | Tier |
+| --- | --- | --- |
+| Docker | dangling images · build cache (`docker builder prune -a -f`) · unused images · stopped containers · `runner-*` cache volumes · orphan 64-hex volumes | safe / careful |
+| Package caches | npm cache · uv · pip · Homebrew · Go build · Bun · Playwright/Puppeteer/Electron downloads · pnpm store (`pnpm store prune`) | safe (pnpm: careful) |
+| System & temp | `$TMPDIR` tool caches (files older than 24 h only) | careful |
+| Trash | Empty Trash via `FileManager` — no Finder automation prompt | careful |
+| node_modules | one row per project, sizes reused from the last scan | careful |
+
+Safety rules:
+
+- Docker is only probed when a socket already exists (`DOCKER_HOST`, `~/.orbstack/run/docker.sock`, `/var/run/docker.sock`) — a stopped OrbStack/Docker Desktop is never woken up. No daemon → no Docker rows.
+- Volumes are deleted only when the name matches `^runner-.*-cache-.*$` or `^[0-9a-f]{64}$`, has no container referencing it (checked again live at click time), and is not on the protected list (`*_pgdata`, `*_redisdata`, `reranker_models`, named volumes).
+- “Freed” is measured per item (before − after / tool output), never from `df`; `df` is reported as a separate “Disk free now … (syncing)” line because Docker/OrbStack trim space asynchronously (+30 s and +90 s readings are patched into the ledger).
+- Items that cannot be measured show **needs Full Disk Access** (sentinel `-1`), never a fake 0.
+- `Reclaim-log.json` in `~/Library/Application Support/StorageBar+/` keeps the last 200 runs (id, bytes, status, exact command, df before/30s/90s).
+- Root-only work (Time Machine local snapshots, Preboot, system logs) is deliberately not automated.
 
 ## Performance & optimizations
 
