@@ -29,7 +29,7 @@ jobs:
           echo "APP_PATH=$APP" >> "$GITHUB_ENV"
 
       - name: Package (zip, dmg, SHA256SUMS)
-        run: ./scripts/package.sh "$APP_PATH" "${GITHUB_REF_NAME#v}"
+        run: ./scripts/package.sh "$APP_PATH" "${GITHUB_REF_NAME}"   # keeps the v prefix: StorageBarPlus-v1.3-arm64.dmg
 
       - name: Publish GitHub Release
         env:
@@ -38,11 +38,11 @@ jobs:
           NOTES="docs/release-notes-${GITHUB_REF_NAME}.md"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             # The release already exists (uploaded by hand or by an earlier attempt): just refresh assets.
-            gh release upload "$GITHUB_REF_NAME" dist/StorageBarPlus-${GITHUB_REF_NAME#v}-arm64.dmg dist/StorageBarPlus-${GITHUB_REF_NAME#v}-arm64.zip dist/SHA256SUMS.txt --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/StorageBarPlus-${GITHUB_REF_NAME}-arm64.dmg dist/StorageBarPlus-${GITHUB_REF_NAME}-arm64.zip dist/SHA256SUMS.txt --clobber
           elif [ -f "$NOTES" ]; then
-            gh release create "$GITHUB_REF_NAME" dist/StorageBarPlus-${GITHUB_REF_NAME#v}-arm64.dmg dist/StorageBarPlus-${GITHUB_REF_NAME#v}-arm64.zip dist/SHA256SUMS.txt \
+            gh release create "$GITHUB_REF_NAME" dist/StorageBarPlus-${GITHUB_REF_NAME}-arm64.dmg dist/StorageBarPlus-${GITHUB_REF_NAME}-arm64.zip dist/SHA256SUMS.txt \
               --title "StorageBar+ ${GITHUB_REF_NAME}" --notes-file "$NOTES"
           else
-            gh release create "$GITHUB_REF_NAME" dist/StorageBarPlus-${GITHUB_REF_NAME#v}-arm64.dmg dist/StorageBarPlus-${GITHUB_REF_NAME#v}-arm64.zip dist/SHA256SUMS.txt \
+            gh release create "$GITHUB_REF_NAME" dist/StorageBarPlus-${GITHUB_REF_NAME}-arm64.dmg dist/StorageBarPlus-${GITHUB_REF_NAME}-arm64.zip dist/SHA256SUMS.txt \
               --title "StorageBar+ ${GITHUB_REF_NAME}" --generate-notes
           fi
