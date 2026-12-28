@@ -425,7 +425,10 @@ func scanSwap() -> Int64 {
     return Int64(mb * 1_048_576)
 }
 
-func scanFolders(roots: [String], profile: Bool = false) -> [Item] {
+/// One pass over the dev roots measures the dev folders *and* captures every `node_modules`
+/// subtree (v1.5 single-pass fastwalk). With `STORAGEBAR_DU=1` it falls back to the old
+/// du walk + a separate `find`-based node_modules scan.
+func scanFoldersAndNodeModules(roots: [String], profile: Bool = false) -> (folders: [Item], nodeModules: [Item]) {
     // .cache/.npm are already measured by scanCaches(); walking them again here was pure waste.
     // Compare lowercased: the disk is case-insensitive, so children(home) can return "~/projects"
     // while the configured root is "~/Projects" — a case-sensitive skip would du the whole root twice.
@@ -451,7 +454,7 @@ func scanFolders(roots: [String], profile: Bool = false) -> [Item] {
     func timedDU(_ label: String, _ paths: [String], ignore: [String] = []) -> [String: Int64] {
         let t0 = CFAbsoluteTimeGetCurrent()
         let res = duSizes(paths, ignore: ignore)
-        if profile {
+        if profile || ProcessInfo.processInfo.environment["STORAGEBAR_TIMING"] != nil {
             let dt = CFAbsoluteTimeGetCurrent() - t0
             let padded = label.padding(toLength: 16, withPad: " ", startingAt: 0)
             print("  [scanFolders] \(padded) \(String(format: "%6.2fs", dt))  (\(paths.count) paths)")
@@ -460,8 +463,11 @@ func scanFolders(roots: [String], profile: Bool = false) -> [Item] {
     }
 
     var sizes: [String: Int64] = [:]
+    var nmItems: [Item] = []
+    let useSysDu = ProcessInfo.processInfo.environment["STORAGEBAR_DU"] != nil
     if profile {
         var slow: [(path: String, sec: Double, bytes: Int64)] = []
+        let profT0 = CFAbsoluteTimeGetCurrent()
         for p in homeNormal {
             let t0 = CFAbsoluteTimeGetCurrent()
             let sz = duSizes([p])[p] ?? 0
@@ -469,7 +475,7 @@ func scanFolders(roots: [String], profile: Bool = false) -> [Item] {
             sizes[p] = sz
             if dt >= 1.0 { slow.append((short(p), dt, sz)) }
         }
-        print("  [scanFolders] home-normal      \(String(format: "%6.2fs", slow.reduce(0) { $0 + $1.sec }))  in slow paths (>=1s) of \(homeNormal.count)")
+        print("  [scanFolders] home-normal      \(String(format: "%6.2fs", CFAbsoluteTimeGetCurrent() - profT0))  all \(homeNormal.count) paths (\(String(format: "%6.2fs", slow.reduce(0) { $0 + $1.sec })) in >=1s)")
         for s in slow.sorted(by: { $0.sec > $1.sec }) {
             print("    \(s.path.padding(toLength: 28, withPad: " ", startingAt: 0)) \(String(format: "%6.2fs", s.sec))  (\(fmt(s.bytes)))")
         }
@@ -477,13 +483,27 @@ func scanFolders(roots: [String], profile: Bool = false) -> [Item] {
         sizes.merge(timedDU("home-normal", homeNormal)) { $1 }
     }
     sizes.merge(timedDU("home-guarded", homeGuarded)) { $1 }
-    sizes.merge(timedDU("devRoots", devPaths, ignore: ["node_modules"])) { $1 }
+    if useSysDu {
+        sizes.merge(timedDU("devRoots", devPaths, ignore: ["node_modules"])) { $1 }
+        nmItems = scanNodeModules(roots: roots)
+    } else {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let res = fastwalkDevSinglePass(roots: roots, buckets: devPaths)
+        sizes.merge(res.folders) { $1 }
+        nmItems = res.nodeModules.map {
+            Item(name: short(String($0.key.dropLast("/node_modules".count))), path: $0.key, bytes: Int64($0.value))
+        }.sorted { $0.bytes > $1.bytes }
+        if profile || ProcessInfo.processInfo.environment["STORAGEBAR_TIMING"] != nil {
+            let dt = CFAbsoluteTimeGetCurrent() - t0
+            print("  [scanFolders] \(("devRoots+NM").padding(toLength: 16, withPad: " ", startingAt: 0)) \(String(format: "%6.2fs", dt))  (single pass, \(devPaths.count) buckets, \(nmItems.count) node_modules)")
+        }
+    }
     sizes.merge(timedDU("App Support", appSupport)) { $1 }
     sizes.merge(timedDU("Containers", containers)) { $1 }
 
     let allPaths = homeNormal + homeGuarded + devPaths + appSupport + containers
-    return allPaths.map { Item(name: short($0), path: $0, bytes: sizes[$0] ?? 0) }
-        .sorted { $0.bytes > $1.bytes }
+    return (allPaths.map { Item(name: short($0), path: $0, bytes: sizes[$0] ?? 0) }
+        .sorted { $0.bytes > $1.bytes }, nmItems)
 }
 
 func scanAll(profile: Bool = false) -> Report {
@@ -526,14 +546,15 @@ func scanAll(profile: Bool = false) -> Report {
 
     group.enter()
     lane1.async {
-        foldersRes = step("scanFolders") { scanFolders(roots: roots, profile: profile) }
+        let res = step("scanFolders") { scanFoldersAndNodeModules(roots: roots, profile: profile) }
+        foldersRes = res.folders
+        nmRes = res.nodeModules
         group.leave()
     }
 
     group.enter()
     lane2.async {
         wtRes     = step("scanWorktrees")   { scanWorktrees(roots: roots) }
-        nmRes     = step("scanNodeModules") { scanNodeModules(roots: roots) }
         appsRes   = step("scanApps") {
             duSizes(["/System/Volumes/Data/Applications", "\(home)/Applications"]).values.reduce(0, +)
         }

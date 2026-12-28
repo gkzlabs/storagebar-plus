@@ -3341,6 +3341,24 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-coverage"), i + 1 < 
     exit(0)
 }
 
+// `StorageBar+ --single-pass <devRoot>…` — dev-folder buckets + captured node_modules as TSV
+// (`F\tbytes\tpath` / `N\tbytes\tpath`). Used by the CI smoke test to compare against `du -skx`.
+if let idx = CommandLine.arguments.firstIndex(of: "--single-pass") {
+    let roots = Array(CommandLine.arguments.dropFirst(idx + 1))
+    var buckets: [String] = []
+    for root in roots {
+        for p in children(root) {
+            let sub = children(p)
+            if sub.isEmpty { buckets.append(p) } else { buckets += sub }
+        }
+    }
+    buckets.removeAll { ($0 as NSString).lastPathComponent.lowercased() == "node_modules" }
+    let res = fastwalkDevSinglePass(roots: roots, buckets: buckets)
+    for (p, b) in res.folders.sorted(by: { $0.key < $1.key }) { print("F\t\(b)\t\(p)") }
+    for (p, b) in res.nodeModules.sorted(by: { $0.key < $1.key }) { print("N\t\(b)\t\(p)") }
+    exit(0)
+}
+
 // `StorageBar+ --check-update` — GitHub Releases check; prints `current|latest|up-to-date[|brew]`.
 if CommandLine.arguments.contains("--check-update") {
     switch checkForUpdatesSync() {

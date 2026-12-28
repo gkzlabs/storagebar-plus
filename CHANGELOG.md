@@ -4,6 +4,12 @@ All notable changes to StorageBar+ are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+- **Single-pass fastwalk (v1.5 perf):** `scanFolders` and `scanNodeModules` now share one `getattrlistbulk(2)` traversal of the dev roots — the walker records the dev-folder buckets and *captures* `node_modules` subtrees by name (`Fastwalker.run(roots:buckets:capture:)`), so the separate `find` + second walk is gone. `--bench` **11.53 s → 6.7 s** (full `--report` 11.35 s → ~6.3 s); `scanFolders` 6.4 s incl. node_modules (dev single pass 1.95 s, home-normal 2.7 s), `scanApps` 1.1 s, `scanWorktrees` 1.0 s.
+- fastwalk now uses `min(10, cpu)` workers (was 4) — a short background burst instead of a long tail.
+- Node_modules totals unchanged: 34 dirs · 6.61 GB; `--report` folders/node_modules identical to `STORAGEBAR_DU=1 --report` (only actively-written dirs like `.hermes` / `OpenBot` drift by a few KB between runs).
+- New CLI helper `--single-pass <devRoot…>` (TSV `F`/`N` rows; used by the CI fixture test). `STORAGEBAR_TIMING=1` prints the per-stage `scanFolders` timings.
+
 ### Added
 - **Homebrew tap** — `brew install --cask gkzlabs/tap/storagebar-plus` ([gkzlabs/homebrew-tap](https://github.com/gkzlabs/homebrew-tap)); livecheck via GitHub latest release, `depends_on arch: :arm64`, `macos: :sequoia`, caveats for the ad-hoc signature + Full Disk Access.
 - **Check for Updates** (`updater.swift`): plain `URLSession` call to `api.github.com/repos/gkzlabs/storagebar-plus/releases/latest` (8 s timeout, no Sparkle, no third-party code). About tab shows *vX available* + **Open Release**, and **Copy brew upgrade** when the app runs from `/Applications` and a Homebrew Caskroom receipt exists. CLI: `--check-update` prints `current|latest|up-to-date[|brew]` (exit 1 + `error|…` on failure). `STORAGEBAR_UPDATE_ENDPOINT` overrides the endpoint for offline tests.

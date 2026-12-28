@@ -228,13 +228,14 @@ Measured on a Mac mini M4 (24 GB) with `--bench` — profile mode adds per-path 
 
 | Metric | Before (`--bench`) | After (`--bench`) |
 | --- | --- | --- |
-| Full scan (wall) | 138–158 s | 49 s (v1.1) → **11.5 s** (v1.4 fastwalk) |
-| `scanFolders` | 101–107 s | 43 s → 6.2 s |
-| `scanNodeModules` | 20–31 s | 25–31 s → 7.3 s |
-| `scanApps` | 10–12 s | 11 s → 1.5 s |
-| `scanWorktrees` | 0.87 s | 0.6–0.8 s → 1.7 s |
+| Full scan (wall) | 138–158 s | 49 s (v1.1) → 11.5 s (v1.4 fastwalk) → **6.7 s** (v1.5 single-pass) |
+| `scanFolders` | 101–107 s | 43 s → 6.2 s → **6.4 s** (now includes node_modules) |
+| `scanNodeModules` | 20–31 s | 7.3 s → merged into the single pass (no separate traversal) |
+| `scanApps` | 10–12 s | 11 s → 1.5 s → 1.1 s |
+| `scanWorktrees` | 0.87 s | 0.6–0.8 s → 1.7 s → 1.0 s |
 
-- **fastwalk (v1.4):** `fastwalk.swift` sizes directories with `getattrlistbulk(2)` — 128 KB attribute buffers, 2–4 worker threads on the same volume, `ATTR_CMN_FILEID` dedupe for hardlinks, `ATTR_DIR_MOUNTSTATUS` so mount points (e.g. `~/OrbStack` NFS) are never crossed, `ATTR_FILE_ALLOCSIZE` for on-disk bytes. Numbers match `du -skx` exactly (checked with `--fastwalk --compare` and `STORAGEBAR_DU=1 --report`: identical output), TCC-guarded home folders still go through the timed `du` path so a privacy prompt cannot stall the scan.
+- **fastwalk (v1.4):** `fastwalk.swift` sizes directories with `getattrlistbulk(2)` — 128 KB attribute buffers, 2–10 worker threads on the same volume, `ATTR_CMN_FILEID` dedupe for hardlinks, `ATTR_DIR_MOUNTSTATUS` so mount points (e.g. `~/OrbStack` NFS) are never crossed, `ATTR_FILE_ALLOCSIZE` for on-disk bytes. Numbers match `du -skx` exactly (checked with `--fastwalk --compare` and `STORAGEBAR_DU=1 --report`: identical output), TCC-guarded home folders still go through the timed `du` path so a privacy prompt cannot stall the scan.
+- **Single-pass dev scan (v1.5):** one walk of the dev roots measures the dev folders *and* captures every `node_modules` subtree in the same traversal (`Fastwalker.run(roots:buckets:capture:)` — bucket accumulators for the dev paths, name-based capture that stops nesting inside a capture, hardlink dedupe per capture group). `scanNodeModules` no longer runs a second `find` + walk; `--report` output is byte-identical to the `STORAGEBAR_DU=1` du path (checked on all 1082 folders + 34 node_modules), CI asserts it on a fixture (`--single-pass`). Case-insensitive bucket matching and `realpath` of the parent keep `~/Projects` spellings intact.
 - **Cached `df` / roots:** `systemVolumes` and `devRootsSnapshot` live on `Report` — no `/bin/df` inside a SwiftUI body.
 - **Two `qos: .background` lanes:** lane 1 = `scanFolders`; lane 2 = worktrees → `node_modules` → apps → caches → media (`NSLock` guards bench timings).
 - **Deduplicated `du` & APFS lowercase:** `du -skx -I node_modules` for dev folders, `.cache`/`.npm` skipped in the home walk, lowercased skip comparisons (`~/projects` vs `~/Projects`).

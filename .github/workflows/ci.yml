@@ -58,6 +58,24 @@ jobs:
             exit 1
           fi
 
+      - name: Smoke — single-pass fastwalk (buckets + node_modules capture) matches du -skx
+        run: |
+          rm -rf build/fwsp && mkdir -p build/fwsp/projA/src build/fwsp/projA/node_modules/pkg build/fwsp/projB/sub
+          dd if=/dev/zero of=build/fwsp/projA/src/a.bin bs=1024 count=256 2>/dev/null
+          dd if=/dev/zero of=build/fwsp/projA/node_modules/pkg/m.bin bs=1024 count=512 2>/dev/null
+          dd if=/dev/zero of=build/fwsp/projB/sub/b.bin bs=1024 count=128 2>/dev/null
+          root="$PWD/build/fwsp"
+          out=$(./build/StorageBar --single-pass "$root")
+          echo "$out"
+          check() {  # kind path
+            got=$(printf '%s\n' "$out" | awk -F'\t' -v k="$1" -v p="$2" '$1==k && $3==p {print $2}')
+            want=$(( $(du -skx "$2" | cut -f1) * 1024 ))
+            [ -n "$got" ] && [ "$got" = "$want" ] || { echo "::error::$2 single-pass=$got du=$want"; exit 1; }
+          }
+          check F "$root/projA/src"
+          check F "$root/projB/sub"
+          check N "$root/projA/node_modules"
+
       - name: Smoke — check-update line format (network, 12 s budget)
         run: |
           out=$(./build/StorageBar --check-update || true)
