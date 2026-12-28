@@ -83,6 +83,12 @@ Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `
 </p>
 
 <p align="center">
+  <img src="docs/coverage-light.png" alt="StorageBar+ Settings: Coverage tab — explained vs unexplained on the Data volume" width="420">
+  &nbsp;&nbsp;
+  <img src="docs/coverage-dark.png" alt="StorageBar+ Settings: Coverage tab in dark mode" width="420">
+</p>
+
+<p align="center">
   <img src="docs/settings-menuBar.png" alt="StorageBar+ Settings: Menu Bar tab with live preview and drive aliases" width="420">
   &nbsp;&nbsp;
   <img src="docs/settings-about.png" alt="StorageBar+ Settings: About tab" width="420">
@@ -95,7 +101,7 @@ Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `
 - **Popover:** Click the menu bar item. Click a card in **ALL DRIVES (N)** to switch both the panel and the menu bar to that drive; click a row to expand its folders; click a folder to open it in Finder.
 - **Clean worktrees:** Toolbar button (**Clean worktrees** / **Free up …**) removes only worktrees that have no uncommitted changes, whose commits are already merged or pushed, and that no app or terminal is using. It asks first and respects **Settings → Cleaning** (move to Trash vs `git worktree remove`, confirmation, merged/pushed-only).
 - **Reclaim (v1.2):** The **Reclaim…** button in the footer opens a window that measures what can actually be freed — Docker images/build cache/volumes (only when the Docker daemon is already running), package-manager caches, browser downloads, `$TMPDIR` tool caches, Trash and `node_modules`. Safe items are pre-ticked; anything riskier sits in a separate **Needs care** box you have to tick yourself. Every run asks for confirmation first, records the exact command it ran in `reclaim-log.json`, and verifies the result.
-- **Settings:** Gear button opens the 5-tab window — changes apply immediately, no restart.
+- **Settings:** Gear button opens the 6-tab window — changes apply immediately, no restart.
 - **Rescan / Quit:** `⟳` triggers a full scan now; the power button quits.
 - **Dev folders:** Settings → Cleaning → **+ Add Folder** (defaults to the legacy `~/Developer`, `~/Projects`, `~/code`… roots that exist on the Mac).
 
@@ -121,6 +127,7 @@ Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `
 | `--snapshot-reclaim out.png [dark]` | Render the Reclaim window off-screen |
 | `--coverage` | Reconcile the measured areas against the APFS truth (`diskutil apfs list -plist`) and print the coverage table |
 | `--explain` | Fresh top-level walk of the places unexplained space can hide (TCC-aware; shows `needs Full Disk Access`) |
+| `--snapshot-coverage out.png [dark]` | Render the Settings › Coverage tab off-screen |
 
 </details>
 
@@ -153,12 +160,13 @@ Per-drive options: visibility, reorder, 3-character ASCII alias (`A–Z`, `0–9
 
 *Stacked mode notes:* drawn into a 22 pt raster `NSImage` (2×) because a two-line `NSAttributedString` title gets its bottom row clipped by `NSStatusBarButton`. The bitmap is rendered eagerly (not via a lazy `NSImage` drawing handler): a lazy handler receives a different flippedness in the real status bar than in off-screen snapshots, which swapped the two lines and pinned **Bars** to the top edge.
 
-### 4. Settings window — 5 tabs
+### 4. Settings window — 6 tabs
 
 - **General:** Launch at login (`SMAppService.mainApp`), free-space refresh (`1`/`5`/`15` min), full scan (`30 min`/`1 h`/`Manual only`), Full Disk Access status + links, two-click reset to defaults.
 - **Menu Bar:** live preview + measured width, layout mode, compact/color toggles, drives & aliases editor (with validation).
 - **Cleaning:** merged/pushed-only, confirm before delete, move to Trash vs `git worktree remove`, dev scan folders via `NSOpenPanel` (de-duplicated), hide categories under `100 MB` / `500 MB`.
 - **Alerts:** low-space rule (`5–500 GB` or `5–50%`), apply to external drives, `UNUserNotificationCenter` notifications with optional once-per-day cap (`al.lastNotified`), dashed threshold line on the 7-day chart.
+- **Coverage (v1.3):** reconciliation against the APFS truth — explained vs unexplained on the Data volume, every measured area with its source (`diskutil` / `du` / `report` / `docker df`) and access level, orange highlight when unexplained > 5%, **Explain unexplained** drill, **Grant Access ↗** for TCC-blocked areas.
 - **About:** version/build, bundle ID, watched mount, history path, Full Disk Access state, attribution links, and **Copy Diagnostics**.
 
 ### 5. Mount / unmount / wake awareness
@@ -191,6 +199,17 @@ Safety rules:
 - Items that cannot be measured show **needs Full Disk Access** (sentinel `-1`), never a fake 0.
 - `Reclaim-log.json` in `~/Library/Application Support/StorageBar+/` keeps the last 200 runs (id, bytes, status, exact command, df before/30s/90s).
 - Root-only work (Time Machine local snapshots, Preboot, system logs) is deliberately not automated.
+
+### 8. Coverage (v1.3)
+
+The popover answers "what is big"; Coverage answers "does the math add up". It reconciles everything measured against `diskutil apfs list -plist`:
+
+- **Truth:** container used/free, per-volume bytes (Data, System, Preboot, Recovery, Update, VM), local snapshots, and `purgeable = freeImportant − freeAvail`.
+- **Areas on the Data volume:** the same slices the popover shows, plus the places it never looked at — `/Library`, `/opt/homebrew`, `/private/var`, `/System/Volumes/Data/System`, `/Users/Shared`, `~/Library` folders outside Caches / Application Support / Containers — each with its source and access level.
+- **Unexplained** = `max(0, Data volume − Σ areas)`, highlighted orange above 5%. If the sum exceeds the Data volume the excess is shown as an APFS-clone note instead of being hidden.
+- **Sentinel:** a folder that cannot be listed (TCC) is `-1` / *needs Full Disk Access* — never `0 B`. An all-locked parent such as `~/Library/Group Containers` reports `-1` too.
+- **No double counting:** Docker's images / volumes / build cache come from `docker system df` as a breakdown of a `-1` *Container disk* row; swap is a child of the APFS `VM` volume. Neither is added to the sum.
+- **Explain unexplained** runs a fresh read-only walk of the candidate roots and lists them with sizes (TCC-blocked ones flagged).
 
 ## Performance & optimizations
 
