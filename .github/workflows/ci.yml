@@ -23,7 +23,7 @@ jobs:
         run: |
           mkdir -p build
           swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 \
-            main.swift scanner.swift reclaim.swift \
+            main.swift scanner.swift reclaim.swift coverage.swift \
             -o build/StorageBar -framework AppKit
 
       - name: Smoke — volumes, roots, login status, store

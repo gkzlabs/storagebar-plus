@@ -119,6 +119,8 @@ Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `
 | `--reclaim-dry-run [id ...]` | Measure only; print the command each item would run |
 | `--reclaim-run <id> --yes` | Run one reclaim item and append it to the ledger |
 | `--snapshot-reclaim out.png [dark]` | Render the Reclaim window off-screen |
+| `--coverage` | Reconcile the measured areas against the APFS truth (`diskutil apfs list -plist`) and print the coverage table |
+| `--explain` | Fresh top-level walk of the places unexplained space can hide (TCC-aware; shows `needs Full Disk Access`) |
 
 </details>
 
