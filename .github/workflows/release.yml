@@ -1,0 +1,45 @@
+name: release
+
+on:
+  push:
+    tags: ["v*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15          # public repo: Apple Silicon runner, matches the arm64 target
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build app bundle
+        run: |
+          APP="$RUNNER_TEMP/StorageBar+.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 \
+            main.swift scanner.swift reclaim.swift \
+            -o "$APP/Contents/MacOS/StorageBar" -framework AppKit
+          cp Info.plist "$APP/Contents/Info.plist"
+          ./assets/build_icns.sh
+          cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+          cp assets/MenuBarIcon/menubar_icon.png "$APP/Contents/Resources/MenuBarIcon.png"
+          cp assets/MenuBarIcon/menubar_icon@2x.png "$APP/Contents/Resources/MenuBarIcon@2x.png"
+          codesign --force --sign - "$APP"
+          echo "APP_PATH=$APP" >> "$GITHUB_ENV"
+
+      - name: Package (zip, dmg, SHA256SUMS)
+        run: ./scripts/package.sh "$APP_PATH" "${GITHUB_REF_NAME#v}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="docs/release-notes-${GITHUB_REF_NAME}.md"
+          if [ -f "$NOTES" ]; then
+            gh release create "$GITHUB_REF_NAME" dist/StorageBarPlus-* \
+              --title "StorageBar+ ${GITHUB_REF_NAME}" --notes-file "$NOTES"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/StorageBarPlus-* \
+              --title "StorageBar+ ${GITHUB_REF_NAME}" --generate-notes
+          fi

@@ -17,3 +17,8 @@ dist/
 ._*
 .vscode/
 .idea/
+
+# CI build output and Reclaim snapshots
+/build/
+/reclaim-*.png
+/reclaim-dark.png

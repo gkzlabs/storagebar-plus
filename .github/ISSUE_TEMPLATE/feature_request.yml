@@ -1,0 +1,45 @@
+name: Feature request
+description: Suggest a new reclaim item, cache location, or coverage area
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What storage is being missed?
+      description: Where does the space live, how big is it on your Mac, and how do you normally clear it?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Reclaim (a new cache / tool to clean)
+        - Coverage (measurement / reconciliation)
+        - Menu bar or popover UI
+        - Settings
+        - Performance
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: size
+    attributes:
+      label: Approximate size on your Mac
+      placeholder: e.g. 4.2 GB
+  - type: dropdown
+    id: regenerable
+    attributes:
+      label: Is the data regenerable?
+      description: Would deleting it lose something the user cannot get back?
+      options:
+        - "Yes — rebuilt/re-downloaded automatically"
+        - "No — user data, must be moved to Trash with confirmation"
+        - "Unsure"
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command that works today (if any)
+      render: bash
