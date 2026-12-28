@@ -10,11 +10,11 @@ All notable changes to StorageBar+ are documented here. The format follows [Keep
 - New walks the popover never did: `/Library`, `/opt/homebrew`, `/private/var`, `/System/Volumes/Data/System`, `/Users/Shared`, and `~/Library` folders outside Caches/Application Support/Containers.
 - **Sentinel rule**: a folder that cannot be listed (TCC) is reported as `-1` / *needs Full Disk Access*, never as 0 B — including an all-locked parent such as `~/Library/Group Containers`.
 - **Sub-breakdowns without double counting**: Docker images/volumes/build cache come from `DockerProbe` (`docker system df`) as children of a `-1` *Container disk* row; swap is a child of the APFS `VM` volume.
-- CLI: `--coverage` (areas × bytes × source × access + covered/unexplained) and `--explain` (fresh top-level walk of the candidates).
+- CLI: `--coverage` (areas × bytes × source × access + covered/unexplained), `--explain` (fresh top-level walk of the candidates) and `--snapshot-coverage out.png [dark]`.
+- **Settings › Coverage tab (6th tab)** for every user (the CLI above was the P1 foundation): explained-vs-unexplained card with a blue/orange split bar, area list with size + source + access pill, **Grant Access ↗** for TCC-blocked rows, **Explain unexplained** drill.
 - Fixed a case-sensitivity bug: `projects` was measured but landed in the wrong bucket because the disk returns `~/projects` while the configured root is `~/Projects`.
 
 ### Planned (v1.3 — Coverage, next)
-- Coverage tab in Settings (measurement source + access level per category) and `--snapshot-coverage`.
 - Fix SD card volumes showing Zero KB (`volumeAvailableCapacityForImportantUsage` returns 0 on exFAT/FAT32 → fall back to `volumeAvailableCapacity`).
 
 ## [1.2] - 2026-12-28
