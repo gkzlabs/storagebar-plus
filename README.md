@@ -23,13 +23,22 @@ macOS 15+ · Apple Silicon · SwiftUI · MIT · Free
 
 **Requirements:** macOS 15 or newer · Apple Silicon (arm64)
 
+**Homebrew**
+
+```bash
+brew install --cask gkzlabs/tap/storagebar-plus
+brew upgrade --cask storagebar-plus   # later
+```
+
+**Manual** — or grab the DMG:
+
 1. Go to **[Releases](../../releases)** and download the latest
    **`StorageBarPlus-<version>-arm64.dmg`** (recommended) or **`StorageBarPlus-<version>-arm64.zip`**.
 2. Open the DMG and drag **StorageBar+** into `~/Applications` (or `/Applications`).
    For the zip: unzip it and move `StorageBar+.app` there.
 3. Launch **StorageBar+** — the drive icon appears in the menu bar. Click it to open the popover.
 
-> **First launch:** builds are ad-hoc signed (not notarized). If macOS blocks the app, right-click **StorageBar+** → **Open**. If it still complains: `xattr -dr com.apple.quarantine ~/Applications/StorageBar+.app`.
+> **First launch:** builds are ad-hoc signed (not notarized). Homebrew quarantines the download, so macOS Gatekeeper asks once: click **Done**, then **System Settings → Privacy & Security → Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/StorageBar+.app`). For the manual DMG: right-click **StorageBar+** → **Open**, or `xattr -dr com.apple.quarantine ~/Applications/StorageBar+.app`.
 
 Optional setup inside the app:
 

@@ -4,6 +4,9 @@ All notable changes to StorageBar+ are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+- **Homebrew tap** — `brew install --cask gkzlabs/tap/storagebar-plus` ([gkzlabs/homebrew-tap](https://github.com/gkzlabs/homebrew-tap)); livecheck via GitHub latest release, `depends_on arch: :arm64`, `macos: :sequoia`, caveats for the ad-hoc signature + Full Disk Access.
+
 ## [1.4] - 2026-12-28
 
 ### Added
