@@ -303,6 +303,6 @@ Issues and pull requests are welcome — new cache locations, other package mana
 
 ## License
 
-[MIT](LICENSE) — original work © [Abdul Fatir Aziz](https://github.com/abdulfatiraziz); fork changes © gkzlabs.
+[MIT](LICENSE) — original work © [Abdul Fatir Aziz](https://github.com/abdulfatiraziz); fork changes © GKzLabs.
 
 <sub>Keywords: mac disk space analyzer, macOS storage cleaner, menu bar disk usage, free up space on Mac, System Data too large, delete node_modules mac, git worktree cleanup, Claude Code worktrees, Codex worktrees, developer disk cleanup, multi-drive disk monitor, external drive free space menu bar, SwiftUI menu bar app, open source DaisyDisk alternative, CleanMyMac alternative for developers, StorageBar+.</sub>
