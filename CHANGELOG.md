@@ -2,7 +2,7 @@
 
 All notable changes to StorageBar+ are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.5] - 2026-12-28
 
 ### Changed
 - **Settings UX/UI overhaul (v1.5, all 6 tabs, 480×540 unchanged):** one design system — uppercase grey section headers (`.caption.weight(.semibold)` + secondary), 10pt grouped cards (`CardBox`), standard action rows (`ActionRow`: title/subtitle left, control right).
