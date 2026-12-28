@@ -506,12 +506,12 @@ struct PanelView: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(fmt(store.free))
+                        Text(store.total > 0 ? fmt(store.free) : "—")
                             .font(.system(size: 20, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(watchedLow ? Color.orange : Color.primary)
                             .contentTransition(.numericText())
-                        Text("free of \(fmt(store.total))")
+                        Text(store.total > 0 ? "free of \(fmt(store.total))" : "capacity unavailable")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -776,7 +776,7 @@ struct DrivesGridSection: View {
                             }
 
                             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                                Text(fmt(v.free))
+                                Text(v.total > 0 ? fmt(v.free) : "—")
                                     .font(.system(size: 15, weight: .bold, design: .rounded))
                                     .monospacedDigit()
                                     .foregroundStyle(isLow ? Color.orange : Color.primary)
@@ -832,7 +832,7 @@ struct CompactDonut: View {
                 .trim(from: 0, to: min(max(ratio, 0), 1))
                 .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Text("\(pct)%")
+            Text(total > 0 ? "\(pct)%" : "—")
                 .font(.system(size: 11.5, weight: .bold, design: .rounded))
                 .monospacedDigit()
         }
@@ -2722,7 +2722,7 @@ final class StorageBarApp: NSObject, NSApplicationDelegate {
             let low = watchedLow && prefs.colorizeLow
             let tc = barTextColor(barAppearance, low: low)
             let font = NSFont.menuBarFont(ofSize: 0)
-            let text = " " + fmt(store.free)
+            let text = " " + (store.total > 0 ? fmt(store.free) : "—")
             let tw = ceil((text as NSString).size(withAttributes: [.font: font]).width)
             let iconW: CGFloat = 18
             let glyph = bundledMenuBarGlyph()
@@ -2781,7 +2781,7 @@ final class StorageBarApp: NSObject, NSApplicationDelegate {
                 status.button?.image = nil
                 status.button?.imagePosition = .imageLeading
                 status.button?.attributedTitle = NSAttributedString(
-                    string: " " + fmt(store.free),
+                    string: " " + (store.total > 0 ? fmt(store.free) : "—"),
                     attributes: [.font: NSFont.menuBarFont(ofSize: 0)])
                 return
             }

@@ -14,8 +14,9 @@ All notable changes to StorageBar+ are documented here. The format follows [Keep
 - **Settings › Coverage tab (6th tab)** for every user (the CLI above was the P1 foundation): explained-vs-unexplained card with a blue/orange split bar, area list with size + source + access pill, **Grant Access ↗** for TCC-blocked rows, **Explain unexplained** drill.
 - Fixed a case-sensitivity bug: `projects` was measured but landed in the wrong bucket because the disk returns `~/projects` while the configured root is `~/Projects`.
 
-### Planned (v1.3 — Coverage, next)
-- Fix SD card volumes showing Zero KB (`volumeAvailableCapacityForImportantUsage` returns 0 on exFAT/FAT32 → fall back to `volumeAvailableCapacity`).
+### Fixed
+- **exFAT / FAT32 volumes (SD cards, disk images) showed `Zero KB` free and 100% used.** `volumeAvailableCapacityForImportantUsage` returns 0 on those filesystems even when the volume is empty; `diskSpace(at:)` and `localVolumes()` now fall back to `volumeAvailableCapacity` (`important > 0 ? important : avail`), and removable volumes whose `volumeIsInternal` is nil count as external.
+- UI guards for unreadable volumes (`total <= 0`): the free-space readout, donut and menu bar show `—` / "capacity unavailable" instead of `Zero KB` or `100%`.
 
 ## [1.2] - 2026-12-28
 
