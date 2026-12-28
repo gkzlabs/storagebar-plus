@@ -59,13 +59,13 @@ let childEnv: [String: String] = {
 
 @discardableResult
 func run(_ exe: String, _ args: [String], timeout: TimeInterval = 300,
-         isCancelled: (() -> Bool)? = nil) -> (out: String, code: Int32) {
+         isCancelled: (() -> Bool)? = nil, env: [String: String] = [:]) -> (out: String, code: Int32) {
     if isCancelled?() == true { return ("", -1) }
 
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
     p.arguments = args
-    p.environment = childEnv
+    p.environment = env.isEmpty ? childEnv : childEnv.merging(env) { _, new in new }
     p.qualityOfService = .background        // stays off the performance cores
     let pipe = Pipe()
     p.standardOutput = pipe

@@ -245,6 +245,7 @@ final class Store: ObservableObject {
 struct PanelActions {
     var rescan: () -> Void
     var clean: () -> Void
+    var reclaim: () -> Void
     var settings: () -> Void
     var quit: () -> Void
     var open: (String) -> Void
@@ -669,6 +670,16 @@ struct PanelView: View {
                 Text(statusText).font(.system(size: 11)).foregroundStyle(.tertiary)
             }
             Spacer()
+            if store.onBootDisk, let est = reclaimEstimate, est > 0, safeBytes == 0 {
+                Button(action: actions.reclaim) {
+                    Label("Reclaim…", systemImage: "wand.and.stars")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(store.report == nil)
+                .help("About \(fmt(est)) reclaimable — open the Reclaim sheet")
+            }
             if store.onBootDisk && safeBytes > 0 {
                 Button(action: actions.clean) {
                     Label(store.cleaning ? "Checking…" : "Free up \(fmt(safeBytes))",
@@ -684,6 +695,15 @@ struct PanelView: View {
             IconButton(symbol: "gearshape", help: "Settings", action: actions.settings)
             IconButton(symbol: "power", help: "Quit StorageBar+", action: actions.quit)
         }
+    }
+
+    /// Rough total shown on the popover button — only numbers the last scan already has
+    /// (node_modules, caches, Trash). Docker is measured when the Reclaim sheet opens.
+    private var reclaimEstimate: Int64? {
+        guard let r = store.report else { return nil }
+        let nm = r.nodeModules.reduce(0) { $0 + $1.bytes }
+        let caches = r.caches.reduce(0) { $0 + $1.bytes }
+        return nm + caches + max(0, r.trash)
     }
 
     private var delta7d: Int64 {
@@ -1827,12 +1847,274 @@ func makeStatusImage(width: CGFloat, height: CGFloat, appearance: NSAppearance?,
     return img
 }
 
+// MARK: - Reclaim (sheet window + model)
+
+final class ReclaimModel: ObservableObject {
+    @Published var items: [ReclaimItem] = []
+    @Published var sizes: [String: Int64] = [:]
+    @Published var measuring = true
+    @Published var selected: Set<String> = []
+    @Published var running: String?
+    @Published var results: [String: ReclaimOutcome] = [:]
+    @Published var busy = false
+    @Published var summary: String?
+
+    static let groupOrder = ["Docker", "Package caches", "System & temp", "Trash", "node_modules"]
+
+    /// Measures every item off the main thread (docker probes + du). node_modules sizes are reused from the Report.
+    func load(report: Report?) {
+        let loaded = reclaimItems(report: report)
+        items = loaded
+        measuring = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var s: [String: Int64] = [:]
+            for it in loaded { s[it.id] = it.measure() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sizes = s
+                self.measuring = false
+                self.selected = Set(loaded.filter { $0.tier == .safe && (s[$0.id] ?? 0) >= 1_000_000 }.map { $0.id })
+            }
+        }
+    }
+
+    /// Synchronous variant for the CLI snapshot mode (no run loop).
+    func loadSync(report: Report?) {
+        let loaded = reclaimItems(report: report)
+        items = loaded
+        var s: [String: Int64] = [:]
+        for it in loaded { s[it.id] = it.measure() }
+        sizes = s
+        measuring = false
+        selected = Set(loaded.filter { $0.tier == .safe && (s[$0.id] ?? 0) >= 1_000_000 }.map { $0.id })
+    }
+
+    var selectedBytes: Int64 { selected.reduce(0) { $0 + max(0, sizes[$1] ?? 0) } }
+
+    /// Rows worth showing: at least 1 MB available, or unreadable (<0, e.g. Trash without Full Disk Access).
+    func rows(_ group: String, tier: ReclaimTier) -> [ReclaimItem] {
+        items.filter {
+            guard $0.group == group, $0.tier == tier else { return false }
+            let s = sizes[$0.id] ?? 0
+            return s < 0 || s >= 1_000_000
+        }
+    }
+
+    func toggle(_ id: String) {
+        if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+    }
+
+    /// Runs the selected items one by one on a background queue; results land on main.
+    func runSelected() {
+        guard !busy else { return }
+        let todo = items.filter { selected.contains($0.id) && (sizes[$0.id] ?? 0) > 0 }
+        guard !todo.isEmpty else { return }
+        busy = true
+        results = [:]
+        summary = nil
+        let runID = UUID().uuidString
+        let dfBefore = diskSpace().free
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var freed: Int64 = 0
+            var moved: Int64 = 0
+            var entries: [ReclaimLogEntry] = []
+            for it in todo {
+                DispatchQueue.main.async { self?.running = it.id }
+                let out = it.run(false)
+                entries.append(ReclaimLogEntry(runID: runID, id: it.id, title: it.title, at: Date(),
+                                               status: out.kind.rawValue, bytes: out.bytes, note: out.note,
+                                               command: out.command, dfBefore: dfBefore, df30s: nil, df90s: nil))
+                DispatchQueue.main.async {
+                    self?.results[it.id] = out
+                    self?.sizes[it.id] = 0
+                    self?.selected.remove(it.id)
+                }
+                if out.kind == .freed { freed += out.bytes }
+                if out.kind == .movedToTrash { moved += out.bytes }
+            }
+            for e in entries { appendReclaimLog(e) }
+            let dfNow = diskSpace().free
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.running = nil
+                self.busy = false
+                var parts: [String] = []
+                if freed > 0 { parts.append("Reclaimed \(fmt(freed))") }
+                if moved > 0 { parts.append("Moved to Trash \(fmt(moved)) — empty Trash to free it") }
+                if parts.isEmpty { parts.append("Nothing was freed") }
+                parts.append("Disk free now \(fmt(dfNow)) (syncing…)")
+                self.summary = parts.joined(separator: "\n")
+            }
+            // df can lag a docker prune (OrbStack trims asynchronously): verify at +30s and +90s.
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 30) {
+                patchReclaimLog(runID: runID, after30: diskSpace().free)
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 60) {
+                    patchReclaimLog(runID: runID, after90: diskSpace().free)
+                }
+            }
+        }
+    }
+}
+
+struct ReclaimRowView: View {
+    @ObservedObject var model: ReclaimModel
+    let item: ReclaimItem
+
+    var body: some View {
+        let size = model.sizes[item.id] ?? 0
+        let result = model.results[item.id]
+        let usable = size > 0
+        HStack(alignment: .top, spacing: 8) {
+            Button { model.toggle(item.id) } label: {
+                Image(systemName: model.selected.contains(item.id) ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13))
+                    .foregroundStyle(item.tier == .careful ? Color.orange : Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .disabled(!usable || model.busy)
+            .opacity(usable ? 1 : 0.35)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(item.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                    Spacer(minLength: 6)
+                    if model.running == item.id {
+                        ProgressView().controlSize(.small)
+                    } else if let r = result {
+                        Text(outcomeText(r))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(r.kind == .failed ? Color.red : Color.secondary)
+                    } else if size < 0 {
+                        Text("needs Full Disk Access")
+                            .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Color.orange)
+                    } else {
+                        Text(fmt(size))
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+                Text(item.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                if let r = result, !r.note.isEmpty {
+                    Text(r.note).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if usable && !model.busy { model.toggle(item.id) } }
+    }
+
+    private func outcomeText(_ o: ReclaimOutcome) -> String {
+        switch o.kind {
+        case .freed: return "freed \(fmt(o.bytes))"
+        case .movedToTrash: return "moved \(fmt(o.bytes))"
+        case .skipped: return "skipped"
+        case .failed: return "failed"
+        }
+    }
+}
+
+struct ReclaimSheet: View {
+    @ObservedObject var store: Store
+    @ObservedObject var model: ReclaimModel
+    let open: (String) -> Void
+    let close: () -> Void
+    @State private var confirm = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Reclaim").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Text("Disk free \(fmt(store.free))")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
+            }
+            if let s = model.summary {
+                Text(s).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if model.measuring {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Measuring what can be reclaimed…").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 200)
+            } else if model.items.isEmpty {
+                Text("Nothing to reclaim on this Mac.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 200)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) { sections }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 10)
+                }
+                .frame(minHeight: 260, maxHeight: 420)
+            }
+
+            Divider()
+            HStack(spacing: 8) {
+                Text(model.busy ? "Working…" : "Selected \(fmt(model.selectedBytes))")
+                    .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                Spacer()
+                Button("Close") { close() }.disabled(model.busy)
+                Button(model.busy ? "Reclaiming…" : "Reclaim \(fmt(model.selectedBytes))") { confirm = true }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy || model.measuring || model.selectedBytes <= 0)
+            }
+        }
+        .padding(16)
+        .frame(width: 470)
+        .alert("Reclaim \(fmt(model.selectedBytes))?", isPresented: $confirm) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reclaim", role: .destructive) { model.runSelected() }
+        } message: {
+            Text(confirmText)
+        }
+    }
+
+    @ViewBuilder private var sections: some View {
+        ForEach(ReclaimModel.groupOrder, id: \.self) { group in
+            let safe = model.rows(group, tier: .safe)
+            let care = model.rows(group, tier: .careful)
+            if !safe.isEmpty || !care.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(group.uppercased())
+                        .font(.system(size: 10.5, weight: .semibold)).tracking(0.6)
+                        .foregroundStyle(.tertiary)
+                    ForEach(safe, id: \.id) { item in ReclaimRowView(model: model, item: item) }
+                    if !care.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Needs care — tick to include")
+                                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.orange)
+                            ForEach(care, id: \.id) { item in ReclaimRowView(model: model, item: item) }
+                        }
+                        .padding(8)
+                        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+        }
+    }
+
+    private var confirmText: String {
+        let picked = model.items.filter { model.selected.contains($0.id) }
+        let care = picked.filter { $0.tier == .careful }
+        var msg = "These items are deleted permanently — they are not moved to the Trash."
+        if !care.isEmpty {
+            msg += "\n\nNeeds care:\n" + care.map { "• \($0.title)" }.joined(separator: "\n")
+        }
+        return msg
+    }
+}
+
 final class StorageBarApp: NSObject, NSApplicationDelegate {
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let popover = NSPopover()
     let store = Store()
     let prefs = BarPrefs()
     var settingsWindow: NSWindow?
+    var reclaimWindow: NSWindow?
+    var reclaimModel: ReclaimModel?
     let queue = DispatchQueue(label: "storagebar.clean", qos: .utility)
     let fullScanQueue = DispatchQueue(label: "storagebar.scan.full", qos: .background)
     let volumeScanQueue = DispatchQueue(label: "storagebar.scan.volume", qos: .background)
@@ -1868,6 +2150,10 @@ final class StorageBarApp: NSObject, NSApplicationDelegate {
         let actions = PanelActions(
             rescan: { [weak self] in self?.rescan() },
             clean: { [weak self] in self?.clean() },
+            reclaim: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.openReclaim()
+            },
             settings: { [weak self] in
                 self?.popover.performClose(nil)
                 self?.openSettings()
@@ -1939,6 +2225,35 @@ final class StorageBarApp: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Open (or focus) the Reclaim window. Sizes are measured fresh when it opens.
+    func openReclaim() {
+        if reclaimWindow == nil {
+            let model = ReclaimModel()
+            let host = NSHostingController(rootView: ReclaimSheet(
+                store: store, model: model,
+                open: { path in NSWorkspace.shared.open(URL(fileURLWithPath: path)) },
+                close: { [weak self] in self?.reclaimWindow?.orderOut(nil) }))
+            let w = NSWindow(contentViewController: host)
+            w.title = "StorageBar+ Reclaim"
+            w.styleMask = [.titled, .closable]
+            w.titlebarAppearsTransparent = true
+            w.isReleasedWhenClosed = false
+            reclaimWindow = w
+            reclaimModel = model
+        }
+        reclaimModel?.load(report: store.report)
+        if let w = reclaimWindow {
+            let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+            if let vf = screen?.visibleFrame {
+                let sz = w.frame.size
+                w.setFrameOrigin(NSPoint(x: (vf.midX - sz.width / 2).rounded(),
+                                         y: (vf.midY - sz.height / 2).rounded()))
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        reclaimWindow?.makeKeyAndOrderFront(nil)
     }
 
     // MARK: - Settings side effects
@@ -2501,7 +2816,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
     store.refreshFreeNow()
     let prefs = BarPrefs()
     let dark = args.contains("dark")
-    let actions = PanelActions(rescan: {}, clean: {}, settings: {}, quit: {}, open: { _ in }, watch: { _ in })
+    let actions = PanelActions(rescan: {}, clean: {}, reclaim: {}, settings: {}, quit: {}, open: { _ in }, watch: { _ in })
     let view = PanelView(store: store, prefs: prefs, actions: actions)
         .background(dark ? Color(white: 0.16) : Color(white: 0.97))
         .environment(\.colorScheme, dark ? .dark : .light)
@@ -2591,6 +2906,79 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-bar"), i + 1 < Comma
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
         }
     }
+    exit(0)
+}
+
+// `StorageBar+ --reclaim-list [--scan]` — one line per reclaim item: id|tier|bytes|state
+if CommandLine.arguments.contains("--reclaim-list") {
+    let args = CommandLine.arguments
+    let items = reclaimItems(report: args.contains("--scan") ? scanAll() : nil)
+    for it in items {
+        let b = it.measure()
+        let state = b < 0 ? "unavailable" : (b == 0 ? "empty" : "available")
+        print("\(it.id)|\(it.tier.rawValue)|\(b)|\(state)")
+    }
+    exit(0)
+}
+
+// `StorageBar+ --reclaim-dry-run [id ...]` — measures only; prints the command each item would run.
+if CommandLine.arguments.contains("--reclaim-dry-run") {
+    let args = CommandLine.arguments
+    let ids = args.drop { $0 != "--reclaim-dry-run" }.dropFirst().filter { !$0.hasPrefix("--") }
+    let items = reclaimItems().filter { ids.isEmpty || ids.contains($0.id) }
+    for it in items {
+        let b = it.measure()
+        let o = it.run(true)
+        print("\(it.id)|\(it.tier.rawValue)|\(b)|\(o.command)")
+    }
+    exit(0)
+}
+
+// `StorageBar+ --reclaim-run <id> --yes` — runs one item and records it in the ledger.
+if let i = CommandLine.arguments.firstIndex(of: "--reclaim-run"), i + 1 < CommandLine.arguments.count {
+    let args = CommandLine.arguments
+    guard args.contains("--yes") else { print("refusing to run without --yes"); exit(2) }
+    guard let item = reclaimItem(id: args[i + 1]) else { print("unknown id \(args[i + 1])"); exit(2) }
+    let runID = UUID().uuidString
+    let (dfBefore, _) = diskSpace()
+    let out = item.run(false)
+    let (dfAfter, _) = diskSpace()
+    appendReclaimLog(ReclaimLogEntry(runID: runID, id: item.id, title: item.title, at: Date(),
+                                     status: out.kind.rawValue, bytes: out.bytes, note: out.note,
+                                     command: out.command, dfBefore: dfBefore, df30s: nil, df90s: nil))
+    print("\(item.id)|\(out.kind.rawValue)|\(out.bytes)|dfBefore=\(dfBefore)|dfAfter=\(dfAfter)|\(out.note)")
+    exit(0)
+}
+
+// `StorageBar+ --snapshot-reclaim out.png [dark]` renders the Reclaim sheet to an image (design check).
+if let i = CommandLine.arguments.firstIndex(of: "--snapshot-reclaim"), i + 1 < CommandLine.arguments.count {
+    let args = CommandLine.arguments
+    let store = Store()
+    let report = scanAll()
+    store.report = report
+    store.refreshFreeNow()
+    let model = ReclaimModel()
+    model.loadSync(report: report)
+    let dark = args.contains("dark")
+    let root = ReclaimSheet(store: store, model: model, open: { _ in }, close: {})
+        .background(dark ? Color(white: 0.16) : Color(white: 0.97))
+        .environment(\.colorScheme, dark ? .dark : .light)
+    _ = NSApplication.shared
+    let host = NSHostingView(rootView: root)
+    host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    host.frame = NSRect(x: 0, y: 0, width: 470, height: 620)
+    let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    win.contentView = host
+    win.setFrameOrigin(NSPoint(x: -3000, y: -3000))
+    win.orderFront(nil)
+    host.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    host.layoutSubtreeIfNeeded()
+    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+    }
+    win.orderOut(nil)
     exit(0)
 }
 
