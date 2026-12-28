@@ -4,7 +4,9 @@ All notable changes to StorageBar+ are documented here. The format follows [Keep
 
 ## [Unreleased]
 
-### Added (v1.3 — Coverage, P1)
+## [1.3] - 2026-12-28
+
+### Added
 - `coverage.swift`: `DiskTruth` from `diskutil apfs list -plist` (container, Data / System / Preboot / Recovery / Update / VM volumes, local snapshots) plus `freeImportant − freeAvail` for purgeable space.
 - **Reconciliation**: `unexplained = max(0, Data volume − Σ measured areas)`. If the measured sum exceeds the Data volume the excess is reported as an APFS-clone/hardlink note instead of hiding.
 - New walks the popover never did: `/Library`, `/opt/homebrew`, `/private/var`, `/System/Volumes/Data/System`, `/Users/Shared`, and `~/Library` folders outside Caches/Application Support/Containers.
