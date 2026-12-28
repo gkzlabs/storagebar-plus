@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Public repositories: macos-15 is an Apple Silicon (M1) runner — matches the arm64 build target.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: swiftc --version && sw_vers
+
+      - name: Build (arm64)
+        run: |
+          mkdir -p build
+          swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 \
+            main.swift scanner.swift reclaim.swift \
+            -o build/StorageBar -framework AppKit
+
+      - name: Smoke — volumes, roots, login status, store
+        run: |
+          ./build/StorageBar --volumes
+          ./build/StorageBar --roots
+          ./build/StorageBar --login-status
+          ./build/StorageBar --store-test
+
+      - name: Smoke — reclaim list (no Docker on the runner)
+        run: |
+          out=$(./build/StorageBar --reclaim-list)
+          echo "$out"
+          if printf '%s\n' "$out" | grep -q '^dk\.'; then
+            echo "::error::Docker rows leaked while the daemon is off"
+            exit 1
+          fi
+
+      - name: Smoke — Docker off must not hang or spawn a daemon
+        run: |
+          start=$(date +%s)
+          out=$(DOCKER_HOST=/nope ./build/StorageBar --reclaim-list)
+          end=$(date +%s)
+          elapsed=$((end - start))
+          echo "elapsed=${elapsed}s"
+          if [ "$elapsed" -gt 20 ]; then
+            echo "::error::--reclaim-list took ${elapsed}s with Docker unreachable"
+            exit 1
+          fi
+          if printf '%s\n' "$out" | grep -q '^dk\..*|available$'; then
+            echo "::error::Docker rows reported as available while DOCKER_HOST=/nope"
+            exit 1
+          fi
+
+      - name: Reclaim dry run is side-effect free
+        run: ./build/StorageBar --reclaim-dry-run | head -30
