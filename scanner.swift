@@ -102,9 +102,10 @@ func lines(_ s: String) -> [String] { s.split(separator: "\n").map(String.init) 
 /// Folders macOS guards with a privacy prompt; sized one at a time so a pending prompt only blanks that one.
 let guarded = Set(["Desktop", "Documents", "Downloads", "Music", "Pictures", "Movies"].map { "\(home)/\($0)" })
 
-/// Sizes on disk for many paths at once (du -skx, batched).
-/// `ignore` passes BSD `du -I <pattern>` so subtrees like node_modules are not walked twice.
-func duSizes(_ paths: [String], ignore: [String] = []) -> [String: Int64] {
+/// Reference `/usr/bin/du -skx` walk (batched, 150 paths per call). Kept for A/B checks
+/// (`STORAGEBAR_DU=1`, `--fastwalk --compare`) and for TCC-guarded folders: a pending privacy
+/// prompt then only stalls that one `du`, which has a 20 s timeout.
+func duSizesSys(_ paths: [String], ignore: [String] = []) -> [String: Int64] {
     var result: [String: Int64] = [:]
     let ignoreArgs = ignore.flatMap { ["-I", $0] }
     let normal = paths.filter { !guarded.contains($0) }
@@ -116,6 +117,26 @@ func duSizes(_ paths: [String], ignore: [String] = []) -> [String: Int64] {
             let parts = line.split(separator: "\t", maxSplits: 1)
             if parts.count == 2, let kb = Int64(parts[0]) { result[String(parts[1])] = kb * 1024 }
         }
+    }
+    return result
+}
+
+/// Sizes on disk for many paths at once. Default: `fastwalkSizes` (getattrlistbulk, parallel).
+/// `ignore` skips subtrees by name (the old `du -I node_modules`).
+/// `STORAGEBAR_DU=1` forces the reference du walk.
+func duSizes(_ paths: [String], ignore: [String] = []) -> [String: Int64] {
+    let normal = paths.filter { !guarded.contains($0) }
+    let guardedPaths = paths.filter { guarded.contains($0) }
+    var result: [String: Int64] = [:]
+    if !normal.isEmpty {
+        if ProcessInfo.processInfo.environment["STORAGEBAR_DU"] != nil {
+            result.merge(duSizesSys(normal, ignore: ignore)) { $1 }
+        } else {
+            result.merge(fastwalkSizes(normal, ignore: ignore)) { $1 }
+        }
+    }
+    if !guardedPaths.isEmpty {
+        result.merge(duSizesSys(guardedPaths, ignore: ignore)) { $1 }
     }
     return result
 }
