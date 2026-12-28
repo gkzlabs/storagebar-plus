@@ -138,6 +138,7 @@ Project layout: `main.swift` (menu bar item, popover, Settings window, Store), `
 | `--explain` | Fresh top-level walk of the places unexplained space can hide (TCC-aware; shows `needs Full Disk Access`) |
 | `--snapshot-coverage out.png [dark]` | Render the Settings › Coverage tab off-screen |
 | `--fastwalk <paths…> [--compare]` | Size paths with getattrlistbulk; `--compare` runs `du -skx` too and prints the diff |
+| `--check-update` | Check GitHub for a newer release: `current\|latest\|up-to-date[\|brew]` (exit 1 + `error\|…` on failure) |
 
 </details>
 
@@ -177,7 +178,7 @@ Per-drive options: visibility, reorder, 3-character ASCII alias (`A–Z`, `0–9
 - **Cleaning:** merged/pushed-only, confirm before delete, move to Trash vs `git worktree remove`, dev scan folders via `NSOpenPanel` (de-duplicated), hide categories under `100 MB` / `500 MB`.
 - **Alerts:** low-space rule (`5–500 GB` or `5–50%`), apply to external drives, `UNUserNotificationCenter` notifications with optional once-per-day cap (`al.lastNotified`), dashed threshold line on the 7-day chart.
 - **Coverage (v1.3):** reconciliation against the APFS truth — explained vs unexplained on the Data volume, every measured area with its source (`diskutil` / `du` / `report` / `docker df`) and access level, orange highlight when unexplained > 5%, **Explain unexplained** drill, **Grant Access ↗** for TCC-blocked areas.
-- **About:** version/build, bundle ID, watched mount, history path, Full Disk Access state, attribution links, and **Copy Diagnostics**.
+- **About:** version/build, bundle ID, watched mount, history path, Full Disk Access state, **Check for Updates** (GitHub Releases API — shows *v1.5 available* with Open Release, plus **Copy brew upgrade** when installed via the Homebrew cask), attribution links, and **Copy Diagnostics**.
 
 ### 5. Mount / unmount / wake awareness
 

@@ -23,7 +23,7 @@ jobs:
         run: |
           mkdir -p build
           swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 \
-            main.swift scanner.swift reclaim.swift coverage.swift fastwalk.swift \
+            main.swift scanner.swift reclaim.swift coverage.swift fastwalk.swift updater.swift \
             -o build/StorageBar -framework AppKit
 
       - name: Smoke — volumes, roots, login status, store
@@ -57,6 +57,14 @@ jobs:
             echo "::error::Docker rows reported as available while DOCKER_HOST=/nope"
             exit 1
           fi
+
+      - name: Smoke — check-update line format (network, 12 s budget)
+        run: |
+          out=$(./build/StorageBar --check-update || true)
+          echo "$out"
+          printf '%s\n' "$out" | grep -Eq '^[0-9]+(\.[0-9]+)*\|[0-9]+(\.[0-9]+)*\|(up-to-date|update-available)(\|brew)?$' \
+            || printf '%s\n' "$out" | grep -q '^error|' \
+            || { echo "::error::unexpected --check-update output"; exit 1; }
 
       - name: Smoke — fastwalk matches du -skx (including hardlink dedupe)
         run: |
