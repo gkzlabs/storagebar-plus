@@ -11,7 +11,7 @@ jobs:
   release:
     runs-on: macos-15          # public repo: Apple Silicon runner, matches the arm64 target
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build app bundle
         run: |
