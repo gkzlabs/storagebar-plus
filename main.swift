@@ -181,8 +181,9 @@ final class Store: ObservableObject {
                                  note: "Empty it in Finder to free this", openPath: "\(home)/.Trash"))
         }
         // Split the rest so nothing hides in one giant slice.
-        let roots = r.devRootsSnapshot
-        let inDev = { (p: String) in roots.contains { p.hasPrefix($0 + "/") } }
+        let roots = r.devRootsSnapshot.map { $0.lowercased() }
+        // Case-insensitive disk: children() returns "~/projects" while the root may be "~/Projects".
+        let inDev = { (p: String) in let lp = p.lowercased(); return roots.contains { lp.hasPrefix($0 + "/") } }
         let inHome = { (p: String) in (p as NSString).deletingLastPathComponent == home }
         let name = { (p: String) in (p as NSString).lastPathComponent }
         let devTotal = r.folders.filter { inDev($0.path) }.reduce(0) { $0 + $1.bytes }
@@ -2979,6 +2980,19 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-reclaim"), i + 1 < C
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
     }
     win.orderOut(nil)
+    exit(0)
+}
+
+// `StorageBar+ --coverage` — reconcile measured categories against the APFS truth (diskutil plist).
+if CommandLine.arguments.contains("--coverage") {
+    let r = scanAll()
+    print(coverageText(coverageReport(report: r)))
+    exit(0)
+}
+
+// `StorageBar+ --explain` — fresh top-level walk of where unexplained space can hide.
+if CommandLine.arguments.contains("--explain") {
+    print(explainText(explainUnexplained()))
     exit(0)
 }
 
