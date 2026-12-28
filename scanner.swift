@@ -173,8 +173,14 @@ func totalBytes(_ items: [Item]) -> Int64 { items.reduce(0) { $0 + $1.bytes } }
 
 func diskSpace(at mount: String = home) -> (free: Int64, total: Int64) {
     let v = try? URL(fileURLWithPath: mount).resourceValues(
-        forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey])
-    return (v?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v?.volumeTotalCapacity ?? 0))
+        forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
+                  .volumeTotalCapacityKey])
+    // exFAT / FAT32 (SD cards, disk images) return 0 for the "important usage" key even though the
+    // volume has plenty of free space — fall back to the plain available capacity.
+    let important = v?.volumeAvailableCapacityForImportantUsage ?? 0
+    let avail = Int64(v?.volumeAvailableCapacity ?? 0)
+    let free = important > 0 ? Int64(important) : avail
+    return (free, Int64(v?.volumeTotalCapacity ?? 0))
 }
 
 // MARK: - Drives
@@ -189,18 +195,22 @@ struct Vol: Identifiable {
 /// (Preboot, VM, Update) are read-only or hidden and never listed.
 func localVolumes() -> [Vol] {
     let keys: [URLResourceKey] = [.volumeNameKey, .volumeTotalCapacityKey,
-                                  .volumeAvailableCapacityForImportantUsageKey,
-                                  .volumeIsInternalKey, .volumeIsLocalKey,
+                                  .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
+                                  .volumeIsInternalKey, .volumeIsRemovableKey, .volumeIsLocalKey,
                                   .volumeIsReadOnlyKey, .volumeIsBrowsableKey]
     let urls = fm.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
     let found = urls.compactMap { url -> Vol? in
         guard let v = try? url.resourceValues(forKeys: Set(keys)),
               v.volumeIsLocal == true, v.volumeIsReadOnly != true, v.volumeIsBrowsable != false,
               let total = v.volumeTotalCapacity, total > 0 else { return nil }
+        // Same fallback as diskSpace(): exFAT/FAT32 report 0 for important-usage capacity.
+        let important = v.volumeAvailableCapacityForImportantUsage ?? 0
+        let avail = Int64(v.volumeAvailableCapacity ?? 0)
         return Vol(name: v.volumeName ?? (url.path as NSString).lastPathComponent,
                    mount: url.path, total: Int64(total),
-                   free: Int64(v.volumeAvailableCapacityForImportantUsage ?? 0),
-                   isInternal: v.volumeIsInternal ?? true)
+                   free: important > 0 ? Int64(important) : avail,
+                   // Disk images / card readers leave isInternal nil: treat removable as external.
+                   isInternal: v.volumeIsInternal ?? !(v.volumeIsRemovable ?? false))
     }
     // The boot volume is also reachable as /System/Volumes/Data: count each disk once, boot first.
     var seen = Set<String>()
